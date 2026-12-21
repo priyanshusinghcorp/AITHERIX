@@ -37,7 +37,7 @@ function pickModel(models: ModelDef[], key: string) {
 // Things like a wrong key or an unknown model id won't be fixed by another model,
 // so those are shown to the user instead of being hidden.
 function shouldHandOff(message: string) {
-  if (/\b429\b|rate.?limit|quota|too many requests|overload|exhausted/i.test(message)) return true
+  if (/\b429\b|rate.?limit|quota|too many requests|overload|exhausted|provider returned error/i.test(message)) return true
   if (
     /missing-key|\b40[0134]\b|api key|unauthori[sz]ed|forbidden|credit|billing|insufficient|invalid request|not found/i.test(
       message,

@@ -18,6 +18,7 @@ type SettingsDialogProps = {
   updateSettings: (patch: Partial<Settings>) => void
   models: ModelDef[]
   serverProviders?: Record<ProviderId, boolean>
+  keyStatus?: Record<string, { ok: boolean; message?: string }>
 }
 
 const TABS = ['API keys', 'Handoff', 'Instructions', 'Custom models'] as const
@@ -30,6 +31,7 @@ export function SettingsDialog({
   updateSettings,
   models,
   serverProviders,
+  keyStatus,
 }: SettingsDialogProps) {
   const [tab, setTab] = useState<Tab>('API keys')
   const [customProvider, setCustomProvider] = useState<ProviderId>('openrouter')
@@ -133,6 +135,12 @@ export function SettingsDialog({
                     />
                     {fromServer && (
                       <p className="text-xs text-primary">Connected on the server — no key needed here.</p>
+                    )}
+                    {keyStatus?.[p.id]?.ok && <p className="text-xs text-primary">✓ This key works.</p>}
+                    {keyStatus?.[p.id] && !keyStatus[p.id].ok && (
+                      <p className="text-xs break-words text-destructive">
+                        {`Key problem: ${keyStatus[p.id].message ?? 'rejected'}`}
+                      </p>
                     )}
                   </div>
                 )

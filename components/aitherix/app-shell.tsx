@@ -28,9 +28,10 @@ type ProviderStatus = Record<ProviderId, boolean>
 const PROVIDER_IDS: ProviderId[] = ['gateway', 'google', 'groq', 'openrouter']
 
 type LiveModel = { id: string; label: string; vision: boolean; reasoning: boolean; tools: boolean }
-type LiveModels = Partial<Record<'groq' | 'openrouter', LiveModel[]>>
+type KeyStatus = Record<string, { ok: boolean; message?: string }>
+type LiveModels = Partial<Record<'groq' | 'openrouter' | 'google', LiveModel[]>> & { status?: KeyStatus }
 
-const LIVE_PROVIDERS = ['groq', 'openrouter'] as const
+const LIVE_PROVIDERS = ['google', 'groq', 'openrouter'] as const
 
 const fetchJson = (url: string) =>
   fetch(url).then((r) => {
@@ -77,12 +78,16 @@ export function AppShell() {
   // Ask the server which models Groq / OpenRouter really offer. The built-in list is
   // only used until this arrives, or if it fails.
   const { data: live } = useSWR<LiveModels>(
-    settingsLoaded ? ['live-models', settings.keys.groq ?? '', settings.keys.openrouter ?? ''] : null,
-    ([, groq, openrouter]: [string, string, string]) =>
+    settingsLoaded
+      ? ['live-models', settings.keys.groq ?? '', settings.keys.openrouter ?? '', settings.keys.google ?? '']
+      : null,
+    ([, groq, openrouter, google]: [string, string, string, string]) =>
       fetch('/api/models', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ keys: { groq: groq || undefined, openrouter: openrouter || undefined } }),
+        body: JSON.stringify({
+          keys: { groq: groq || undefined, openrouter: openrouter || undefined, google: google || undefined },
+        }),
       }).then((r) => (r.ok ? r.json() : {})),
     { revalidateOnFocus: false },
   )
@@ -239,6 +244,7 @@ export function AppShell() {
         updateSettings={updateSettings}
         models={models}
         serverProviders={serverProviders}
+        keyStatus={live?.status}
       />
     </div>
   )
