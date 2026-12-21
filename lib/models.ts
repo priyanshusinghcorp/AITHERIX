@@ -90,17 +90,20 @@ export const BUILTIN_MODELS: ModelDef[] = [
   m('google', 'gemini-pro-latest', 'Gemini Pro', 'Gemini', full),
   m('google', 'gemini-flash-lite-latest', 'Gemini Flash Lite', 'Gemini', full),
 
+  // Groq and OpenRouter change their free lineup all the time. These are only the
+  // fallback list, once a key is added the app loads the live list for that account.
   m('groq', 'openai/gpt-oss-120b', 'GPT-OSS 120B', 'ChatGPT', textReasoning),
-  m('groq', 'moonshotai/kimi-k2-instruct-0905', 'Kimi K2', 'Kimi', textTools),
-  m('groq', 'llama-3.3-70b-versatile', 'Llama 3.3 70B', 'Llama', textTools),
-  m('groq', 'qwen/qwen3-32b', 'Qwen3 32B', 'Qwen', textReasoning),
+  m('groq', 'openai/gpt-oss-20b', 'GPT-OSS 20B', 'ChatGPT', textReasoning),
+  m('groq', 'qwen/qwen3.8-27b', 'Qwen 3.8 27B', 'Qwen', textTools),
 
-  m('openrouter', 'deepseek/deepseek-chat-v3.1:free', 'DeepSeek V3.1 (free)', 'DeepSeek', textOnly),
-  m('openrouter', 'meta-llama/llama-3.3-70b-instruct:free', 'Llama 3.3 70B (free)', 'Llama', textOnly),
-  m('openrouter', 'qwen/qwen3-coder:free', 'Qwen3 Coder (free)', 'Qwen', textOnly),
+  m('openrouter', 'openrouter/free', 'Free Models Router', 'OpenRouter', textOnly),
+  m('openrouter', 'nvidia/nemotron-3-ultra-550b-a55b:free', 'Nemotron 3 Ultra (free)', 'Nemotron', textOnly),
+  m('openrouter', 'google/gemma-4-31b-it:free', 'Gemma 4 31B (free)', 'Gemma', textOnly),
 ]
 
-export const DEFAULT_MODEL_KEY = 'gateway:google/gemini-3.8-flash'
+// starts on a free model so a fresh install works without a card. If the visitor has no
+// OpenRouter key the app moves to the first provider that does have one.
+export const DEFAULT_MODEL_KEY = 'openrouter:openrouter/free'
 
 export const REASONING_LEVELS: { value: ReasoningLevel; label: string; hint: string }[] = [
   { value: 'none', label: 'Off', hint: 'Answer instantly' },

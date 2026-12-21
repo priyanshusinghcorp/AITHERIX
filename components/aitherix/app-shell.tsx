@@ -20,12 +20,17 @@ import {
   updateChatMeta,
   type Settings,
 } from '@/lib/storage'
-import { BUILTIN_MODELS, type ProviderId } from '@/lib/models'
+import { BUILTIN_MODELS, type ModelDef, type ProviderId } from '@/lib/models'
 import type { AitherixMessage } from '@/lib/types'
 
 type ProviderStatus = Record<ProviderId, boolean>
 
 const PROVIDER_IDS: ProviderId[] = ['gateway', 'google', 'groq', 'openrouter']
+
+type LiveModel = { id: string; label: string; vision: boolean; reasoning: boolean; tools: boolean }
+type LiveModels = Partial<Record<'groq' | 'openrouter', LiveModel[]>>
+
+const LIVE_PROVIDERS = ['groq', 'openrouter'] as const
 
 const fetchJson = (url: string) =>
   fetch(url).then((r) => {
@@ -69,10 +74,43 @@ export function AppShell() {
     return result
   }, [serverProviders, settings.keys])
 
-  const models = useMemo(
-    () => [...BUILTIN_MODELS, ...settings.customModels],
-    [settings.customModels],
+  // Ask the server which models Groq / OpenRouter really offer. The built-in list is
+  // only used until this arrives, or if it fails.
+  const { data: live } = useSWR<LiveModels>(
+    settingsLoaded ? ['live-models', settings.keys.groq ?? '', settings.keys.openrouter ?? ''] : null,
+    ([, groq, openrouter]: [string, string, string]) =>
+      fetch('/api/models', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ keys: { groq: groq || undefined, openrouter: openrouter || undefined } }),
+      }).then((r) => (r.ok ? r.json() : {})),
+    { revalidateOnFocus: false },
   )
+
+  const models = useMemo(() => {
+    const hasLive = (provider: ProviderId) =>
+      (LIVE_PROVIDERS as readonly string[]).includes(provider) &&
+      Boolean(live?.[provider as (typeof LIVE_PROVIDERS)[number]]?.length)
+
+    const liveModels: ModelDef[] = LIVE_PROVIDERS.flatMap((provider) =>
+      (live?.[provider] ?? []).map((m) => ({
+        key: `${provider}:${m.id}`,
+        provider,
+        id: m.id,
+        label: m.label,
+        family: 'Live',
+        capabilities: { vision: m.vision, pdf: false, reasoning: m.reasoning, tools: m.tools },
+      })),
+    )
+
+    const all = [
+      ...BUILTIN_MODELS.filter((m) => !hasLive(m.provider)),
+      ...liveModels,
+      ...settings.customModels,
+    ]
+    // same model can show up twice (live list + custom), keep the first one
+    return [...new Map(all.map((m) => [m.key, m])).values()]
+  }, [live, settings.customModels])
 
   // If the selected model belongs to a provider with no key at all, it can never work.
   // Move to the first model that can, so the user doesn't get an error on the first message.

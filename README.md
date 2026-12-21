@@ -61,7 +61,11 @@ lib/prepare-history.ts       builds the shared context that makes handoff possib
 ```
 
 ## Notes
-- Free tiers change a lot. If a model stops working, add its new ID in Settings, Custom models.
+- Groq and OpenRouter change their free models all the time, so once a key is added the app asks
+  each provider which models that account can use right now (`/api/models`). The built-in list is
+  only a fallback. You can still add any model ID under Settings, Custom models.
+- OpenRouter free models can return a 404 until you allow them in https://openrouter.ai/settings/privacy
+  (turn on the free model options there).
 - Chats are stored in your browser, so clearing site data deletes them.
 
 © Priyanshu Singh. All rights reserved.
