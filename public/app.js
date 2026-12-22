@@ -726,7 +726,19 @@ function updateFileCount() {
 // ============================================================================
 // Streaming Chat Send & Stop Flow
 // ============================================================================
-async function sendMessage(text) {
+function restoreComposerText(text) {
+  const input = $('#prompt-input');
+  if (!input || !text) return;
+  if (input.value.trim()) return;
+  input.value = text;
+  input.style.height = 'auto';
+  input.style.height = `${Math.min(input.scrollHeight, 190)}px`;
+  if (document.activeElement === document.body || document.activeElement === $('#send-button')) {
+    input.focus();
+  }
+}
+
+async function sendMessage(text, { fromComposer = false } = {}) {
   if (state.sending || !text.trim() || !state.activeProject) return;
   if (!state.providers.some(p => p.id === state.selectedProvider && p.configured)) {
     toast(`Connect ${providerName(state.selectedProvider)} by adding its API key in Cloudflare Secrets.`, 'error');
@@ -735,6 +747,14 @@ async function sendMessage(text) {
   if (!state.selectedModel) {
     toast('Select a model before sending a message.', 'error');
     return;
+  }
+
+  if (fromComposer) {
+    const input = $('#prompt-input');
+    if (input) {
+      input.value = '';
+      input.style.height = 'auto';
+    }
   }
 
   state.sending = true;
@@ -998,20 +1018,27 @@ async function sendMessage(text) {
       } else {
         state.messages = state.messages.filter(message => message.id !== pendingId && message.id !== assistantId);
         renderMessages();
+        restoreComposerText(text);
         setSaveStatus('saved');
         toast('Generation stopped before a reply started.');
       }
     } else {
       state.messages = state.messages.filter(message => message.id !== assistantId);
-      renderMessages();
       setSaveStatus('error', 'Error');
       setTimeout(() => { if (!state.sending && !state.fileDirty && !state.memoryDirty) setSaveStatus('saved'); }, 4000);
+      let userMessageSaved = false;
       try {
         if (meta?.conversationId) {
           state.activeConversation = { ...(state.activeConversation || {}), id: meta.conversationId };
           await loadConversationMessages();
+          userMessageSaved = Boolean(turnTracking.userMessageId) && state.messages.some(m => m.id === turnTracking.userMessageId);
         }
       } catch { /* preserve original error */ }
+      if (!userMessageSaved) {
+        state.messages = state.messages.filter(message => message.id !== pendingId);
+        restoreComposerText(text);
+      }
+      renderMessages();
       toast(error.message, 'error');
     }
   } finally {
@@ -2110,9 +2137,7 @@ $('#composer-form').addEventListener('submit', event => {
     if (state.attached.length) toast('Add a short message describing what to do with your attached file(s).', 'error');
     return;
   }
-  input.value = '';
-  input.style.height = 'auto';
-  sendMessage(text);
+  sendMessage(text, { fromComposer: true });
 });
 
 $('#prompt-input').addEventListener('input', event => {
