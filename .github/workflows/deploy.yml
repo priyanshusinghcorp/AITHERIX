@@ -1,0 +1,47 @@
+name: Deploy AITHERIX
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm install
+      - name: Validate JavaScript
+        run: npm run build
+      - name: Run tests
+        run: npm test
+      - name: Apply D1 migrations
+        run: npx wrangler d1 migrations apply maw-db --remote
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Create encrypted secrets file and deploy
+        run: |
+          umask 077
+          trap 'rm -f .worker-secrets' EXIT
+          test -n "$APP_PASSWORD" || (echo 'APP_PASSWORD secret is required' && exit 1)
+          test -n "$SESSION_SECRET" || (echo 'SESSION_SECRET secret is required' && exit 1)
+          printf 'APP_PASSWORD=%s\nSESSION_SECRET=%s\n' "$APP_PASSWORD" "$SESSION_SECRET" > .worker-secrets
+          [ -z "$GEMINI_API_KEY" ] || printf 'GEMINI_API_KEY=%s\n' "$GEMINI_API_KEY" >> .worker-secrets
+          [ -z "$GROQ_API_KEY" ] || printf 'GROQ_API_KEY=%s\n' "$GROQ_API_KEY" >> .worker-secrets
+          [ -z "$OPENROUTER_API_KEY" ] || printf 'OPENROUTER_API_KEY=%s\n' "$OPENROUTER_API_KEY" >> .worker-secrets
+          npx wrangler deploy --secrets-file .worker-secrets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          APP_PASSWORD: ${{ secrets.APP_PASSWORD }}
+          SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}

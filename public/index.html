@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#101114" id="theme-color-meta" />
+  <meta name="description" content="AITHERIX — every AI model, one conversation. A private multi-model AI workspace with persistent projects, files, coding tools and automatic handoff." />
+  <title>AITHERIX — every AI model, one conversation</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600;700&family=Geist:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="login-screen" class="login-screen hidden">
+    <div class="login-card">
+      <div class="brand-mark large" aria-hidden="true">A</div>
+      <p class="eyebrow">AITHERIX</p>
+      <h1>Welcome back</h1>
+      <p class="muted">Sign in to unlock your multi-model AI workspace.</p>
+      <form id="login-form">
+        <label for="login-password">Workspace password</label>
+        <div class="password-field">
+          <input id="login-password" type="password" autocomplete="current-password" placeholder="Enter your password" required />
+          <button type="button" id="toggle-password" class="password-toggle" aria-label="Show password" title="Show password">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+          </button>
+        </div>
+        <p id="login-error" class="form-error" role="alert"></p>
+        <button class="primary-button full" id="login-submit" type="submit">
+          <span>Unlock workspace</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+        </button>
+      </form>
+      <p class="tiny muted login-note">Verified by the secure backend. Your password is never stored in the browser.</p>
+    </div>
+  </div>
+
+  <div id="app" class="app-shell hidden">
+    <aside class="sidebar" id="sidebar" aria-label="Workspace navigation">
+      <div class="sidebar-top">
+        <a class="brand" href="#" id="brand-home" aria-label="AITHERIX home">
+          <span class="brand-mark" aria-hidden="true">A</span>
+          <span class="brand-text"><strong>AITHERIX</strong><small>ONE CONVERSATION</small></span>
+        </a>
+        <button class="icon-button mobile-only" id="close-sidebar" type="button" title="Close menu" aria-label="Close navigation">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <button class="new-chat-button" id="new-chat" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+        <span>New chat</span>
+        <kbd class="shortcut-hint desktop-only">Alt+N</kbd>
+      </button>
+
+      <div class="sidebar-scroll">
+        <div class="nav-label">WORKSPACE</div>
+        <nav class="nav-group" aria-label="Main views">
+          <button class="nav-item active" data-view="chat" type="button">
+            <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span>
+            <span>AI Chat</span>
+          </button>
+          <button class="nav-item" data-view="files" type="button">
+            <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/></svg></span>
+            <span>Project files</span>
+            <span class="nav-badge" id="sidebar-file-count">0</span>
+          </button>
+          <button class="nav-item" data-view="memory" type="button">
+            <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/><path d="M17.599 6.5a3 3 0 0 0 .399-1.375"/><path d="M6.003 5.125A3 3 0 0 0 6.401 6.5"/><path d="M3.477 10.896a4 4 0 0 1 .585-.396"/><path d="M19.938 10.5a4 4 0 0 1 .585.396"/><path d="M6 18a4 4 0 0 1-1.967-.516"/><path d="M19.967 17.484A4 4 0 0 1 18 18"/></svg></span>
+            <span>Project Brain</span>
+          </button>
+        </nav>
+
+        <div class="section-heading">
+          <span>PROJECTS</span>
+          <button class="mini-icon-button" id="add-project" type="button" title="New project" aria-label="Create new project">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+        </div>
+        <div id="project-list" class="project-list"></div>
+
+        <div class="section-heading chat-heading">
+          <span>RECENT CHATS</span>
+        </div>
+        <div class="search-wrap">
+          <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          <input id="chat-search" class="chat-search" type="search" placeholder="Search chats…" aria-label="Search chats" />
+        </div>
+        <div id="chat-list" class="chat-list"></div>
+      </div>
+
+      <div class="sidebar-bottom">
+        <div class="account-chip">
+          <span class="avatar" aria-hidden="true">P</span>
+          <span class="account-meta"><strong>Personal workspace</strong><small>Private instance</small></span>
+          <div class="account-actions">
+            <button class="mini-icon-button hidden" id="logout-button" type="button" title="Sign out" aria-label="Sign out">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+            </button>
+            <button class="mini-icon-button" id="settings-button" type="button" title="Settings" aria-label="Open settings">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <div class="mobile-scrim" id="mobile-scrim"></div>
+
+    <main class="main-panel">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="icon-button mobile-only" id="open-sidebar" type="button" title="Open menu" aria-label="Open navigation" aria-controls="sidebar" aria-expanded="false">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+          </button>
+          <button class="icon-button desktop-only" id="toggle-sidebar" type="button" title="Toggle sidebar" aria-label="Toggle sidebar" aria-expanded="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+          </button>
+          <div class="breadcrumb">
+            <span class="muted crumb-root">AITHERIX</span>
+            <span class="crumb-slash">/</span>
+            <strong id="active-project-name">My project</strong>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <span class="save-indicator" id="save-indicator" aria-live="polite"><i></i><span>Saved</span></span>
+          <button type="button" id="provider-status" class="provider-status" title="View provider connection status"><i></i><span>Checking…</span></button>
+          <button class="icon-button" id="handoff-button" type="button" title="Copy context for another AI" aria-label="Copy context for another AI">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="m15 15 6 6"/><path d="M4 4l5 5"/></svg>
+          </button>
+          <button class="icon-button" id="theme-toggle" type="button" title="Toggle light/dark theme" aria-label="Toggle light or dark theme"></button>
+          <button class="icon-button" id="export-chat" type="button" title="Export conversation as Markdown" aria-label="Export conversation">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          </button>
+          <button class="icon-button" id="settings-top" type="button" title="Settings" aria-label="Open settings">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <section id="chat-view" class="view chat-view">
+        <div class="chat-stage">
+          <div id="chat-scroll" class="chat-scroll">
+            <div id="messages" class="messages"></div>
+          </div>
+          <button type="button" id="scroll-bottom-btn" class="scroll-bottom-btn hidden" title="Scroll to bottom" aria-label="Scroll to latest message">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M19 12l-7 7-7-7"/></svg>
+          </button>
+          <div class="drop-overlay hidden" id="chat-drop-overlay">
+            <div class="drop-overlay-inner">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              <strong>Drop files to attach</strong>
+              <span>Code, text, PDF, DOCX, or images up to 8 MB</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="composer-zone">
+          <div id="attachment-preview" class="attachment-preview"></div>
+          <div id="model-popover" class="model-popover hidden" role="dialog" aria-label="Model settings">
+            <div class="model-popover-head">
+              <strong class="popover-title-with-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="15" height="15" aria-hidden="true"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/><path d="M17.599 6.5a3 3 0 0 0 .399-1.375"/><path d="M6.003 5.125A3 3 0 0 0 6.401 6.5"/><path d="M3.477 10.896a4 4 0 0 1 .585-.396"/><path d="M19.938 10.5a4 4 0 0 1 .585.396"/><path d="M6 18a4 4 0 0 1-1.967-.516"/><path d="M19.967 17.484A4 4 0 0 1 18 18"/></svg><span>Model &amp; reasoning</span></strong>
+              <button type="button" class="mini-icon-button" id="close-model-popover" aria-label="Close model picker">×</button>
+            </div>
+            <div class="model-popover-body">
+              <div class="select-wrap">
+                <label for="provider-select">PROVIDER</label>
+                <select id="provider-select"></select>
+              </div>
+              <div class="select-wrap">
+                <label for="model-select">MODEL</label>
+                <select id="model-select"></select>
+              </div>
+              <div class="select-wrap" id="effort-wrap">
+                <label for="effort-select">THINKING EFFORT</label>
+                <select id="effort-select"></select>
+              </div>
+            </div>
+            <div class="model-popover-foot">
+              <label class="toggle-label" title="Try another configured provider after a rate-limit or temporary service error">
+                <input type="checkbox" id="auto-fallback" checked>
+                <span class="toggle"></span>
+                <span>Auto fallback</span>
+              </label>
+              <button class="subtle-button" id="refresh-models" type="button" title="Refresh available models">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+                <span>Refresh</span>
+              </button>
+            </div>
+          </div>
+
+          <form id="composer-form" class="composer">
+            <textarea id="prompt-input" rows="1" placeholder="Message your AI…  (Enter to send, Shift+Enter for new line)" aria-label="Message"></textarea>
+            <div class="composer-bottom">
+              <div class="composer-tools">
+                <label class="tool-button attach-button" for="file-input" id="attach-button" title="Attach files">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+                  <span class="tool-label" id="attach-label">Attach</span>
+                </label>
+                <input id="file-input" type="file" multiple hidden accept=".txt,.md,.markdown,.json,.csv,.tsv,.html,.htm,.css,.js,.jsx,.ts,.tsx,.mjs,.py,.java,.c,.cpp,.h,.cs,.go,.rs,.php,.rb,.sh,.sql,.yaml,.yml,.toml,.xml,.svg,.env,.log,.pdf,.docx,.png,.jpg,.jpeg,.webp,.gif" />
+                <button type="button" class="model-picker-btn" id="model-picker-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="model-popover" title="Choose AI provider, model, and thinking effort">
+                  <span class="model-summary-dot" id="model-picker-dot"></span>
+                  <span class="model-picker-text" id="model-picker-label">Select model</span>
+                  <svg class="chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>
+                </button>
+              </div>
+              <div class="composer-right-actions">
+                <button class="tool-button voice-button" id="voice-button" type="button" title="Voice input" aria-label="Voice input">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+                  <span id="voice-label" class="tool-label">Voice</span>
+                </button>
+                <button id="send-button" class="send-button" type="submit" title="Send message" aria-label="Send message">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+                </button>
+              </div>
+            </div>
+          </form>
+          <div class="composer-footnote">AITHERIX can auto-handoff on rate limits. Review code before running it.</div>
+        </div>
+      </section>
+
+      <section id="files-view" class="view files-view hidden">
+        <div class="page-heading">
+          <div>
+            <p class="eyebrow">PROJECT WORKSPACE</p>
+            <h1>Files &amp; code</h1>
+            <p class="muted">Upload project files, edit code with Tab &amp; Ctrl+S, and restore previous versions.</p>
+          </div>
+          <div class="page-actions">
+            <button class="subtle-button" id="new-file-top" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+              <span>New file</span>
+            </button>
+            <label class="primary-button" for="workspace-upload" id="workspace-upload-btn">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              <span id="workspace-upload-label">Upload files</span>
+            </label>
+            <input id="workspace-upload" type="file" multiple hidden />
+          </div>
+        </div>
+
+        <div class="file-workspace" id="file-workspace">
+          <aside class="file-browser">
+            <div class="file-browser-head">
+              <strong>Project files</strong>
+              <button class="mini-icon-button" id="new-file" type="button" title="Create file" aria-label="Create new file">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+              </button>
+            </div>
+            <div class="file-search-wrap">
+              <input id="file-search" class="file-search" type="search" placeholder="Filter files…" aria-label="Filter project files" />
+            </div>
+            <div id="file-list" class="file-list"></div>
+          </aside>
+
+          <section class="code-panel">
+            <div class="code-panel-head">
+              <div class="code-panel-title">
+                <button class="mini-icon-button mobile-only" id="mobile-files-back" type="button" title="Back to file list" aria-label="Back to file list">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+                </button>
+                <span class="file-dot" id="editor-file-dot"></span>
+                <strong id="editor-filename">Select a file</strong>
+                <span id="editor-status" class="editor-status-badge muted tiny"></span>
+              </div>
+              <div class="code-actions">
+                <button class="subtle-button" id="attach-file" type="button" disabled title="Attach file to next chat message">Attach</button>
+                <button class="subtle-button" id="show-versions" type="button" disabled title="View version history">History</button>
+                <button class="subtle-button" id="download-file" type="button" disabled title="Download file">Download</button>
+                <button class="subtle-button danger-text" id="delete-file" type="button" disabled title="Delete file" aria-label="Delete file">Delete</button>
+                <button class="primary-button small" id="save-file" type="button" disabled>Save changes</button>
+              </div>
+            </div>
+            <div id="editor-empty" class="editor-empty">
+              <div class="empty-icon">{ }</div>
+              <h2>Your project files</h2>
+              <p>Choose a text or code file from the list, upload files, or create a new one.</p>
+            </div>
+            <div id="editor-preview" class="editor-preview hidden"></div>
+            <textarea id="code-editor" class="code-editor hidden" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Code editor"></textarea>
+            <div class="editor-footer">
+              <span id="editor-language">Plain text</span>
+              <span id="editor-meta-right"><span id="editor-lines">0 lines</span><span class="footer-sep">·</span><span id="editor-chars">0 chars</span></span>
+            </div>
+            <div id="version-list" class="version-list hidden"></div>
+          </section>
+        </div>
+      </section>
+
+      <section id="memory-view" class="view memory-view hidden">
+        <div class="page-heading">
+          <div>
+            <p class="eyebrow">SHARED PROJECT CONTEXT</p>
+            <h1 class="heading-with-icon"><span class="card-icon large-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/><path d="M17.599 6.5a3 3 0 0 0 .399-1.375"/><path d="M6.003 5.125A3 3 0 0 0 6.401 6.5"/><path d="M3.477 10.896a4 4 0 0 1 .585-.396"/><path d="M19.938 10.5a4 4 0 0 1 .585.396"/><path d="M6 18a4 4 0 0 1-1.967-.516"/><path d="M19.967 17.484A4 4 0 0 1 18 18"/></svg></span><span>Project Brain</span></h1>
+            <p class="muted">Durable notes automatically shared with every connected AI in this project.</p>
+          </div>
+          <div class="page-actions">
+            <button class="subtle-button" id="create-checkpoint" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3"/></svg>
+              <span>Save checkpoint</span>
+            </button>
+            <button class="primary-button" id="save-memory" type="button">Save project memory</button>
+          </div>
+        </div>
+        <div class="memory-grid">
+          <section class="memory-card wide">
+            <div class="memory-card-heading">
+              <div><span class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg></span><strong>Project summary</strong></div>
+              <span class="tiny muted" id="memory-summary-count">Shared with every AI</span>
+            </div>
+            <textarea id="memory-summary" class="memory-textarea" rows="6" placeholder="What is this project? What are its goals, stack and important requirements?"></textarea>
+          </section>
+          <section class="memory-card">
+            <div class="memory-card-heading">
+              <div><span class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 8v4l2.5 2.5"/></svg></span><strong>Current task</strong></div>
+              <span class="tiny muted" id="memory-current-count"></span>
+            </div>
+            <textarea id="memory-current" class="memory-textarea" rows="4" placeholder="What are you working on right now?"></textarea>
+          </section>
+          <section class="memory-card">
+            <div class="memory-card-heading">
+              <div><span class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></span><strong>Next steps</strong></div>
+              <span class="tiny muted">One per line</span>
+            </div>
+            <textarea id="memory-next" class="memory-textarea" rows="4" placeholder="One next step per line"></textarea>
+          </section>
+          <section class="memory-card">
+            <div class="memory-card-heading">
+              <div><span class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg></span><strong>Completed work</strong></div>
+              <span class="tiny muted">One per line</span>
+            </div>
+            <textarea id="memory-completed" class="memory-textarea" rows="6" placeholder="One completed task per line"></textarea>
+          </section>
+          <section class="memory-card">
+            <div class="memory-card-heading">
+              <div><span class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span><strong>Important decisions</strong></div>
+              <span class="tiny muted">One per line</span>
+            </div>
+            <textarea id="memory-decisions" class="memory-textarea" rows="6" placeholder="One decision or constraint per line"></textarea>
+          </section>
+        </div>
+
+        <div class="checkpoint-section">
+          <div class="section-heading-inline">
+            <div>
+              <h2>Saved checkpoints</h2>
+              <p class="muted">Snapshots preserve both Project Brain notes and real copies of your project files (up to 20 kept).</p>
+            </div>
+          </div>
+          <div id="checkpoint-list" class="checkpoint-list"></div>
+        </div>
+      </section>
+
+      <footer class="app-footer">
+        <span>© <span id="copyright-year">2026</span> Priyanshu Singh. All rights reserved.</span>
+      </footer>
+    </main>
+  </div>
+
+  <div id="modal-backdrop" class="modal-backdrop hidden" role="presentation">
+    <div id="modal-card" class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title"></div>
+  </div>
+  <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="false"></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

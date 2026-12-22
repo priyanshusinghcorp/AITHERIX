@@ -1,0 +1,21 @@
+{
+  "name": "aitherix",
+  "version": "1.1.6",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --port 8787",
+    "build": "node --check worker/index.js && node --check public/app.js",
+    "deploy": "npm run build && node scripts/deploy.mjs",
+    "db:local": "wrangler d1 migrations apply maw-db --local",
+    "db:remote": "wrangler d1 migrations apply maw-db --remote",
+    "db:backup": "wrangler d1 export maw-db --remote --output=./backups/maw-db.sql",
+    "test": "node tests/smoke.test.mjs && node --disable-warning=ExperimentalWarning tests/integration.test.mjs && node tests/layout.test.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.54.0"
+  },
+  "engines": {
+    "node": ">=22.19"
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "aitherix",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-12-21",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "maw-db",
+      "database_id": "d8d6faaa-ee7e-4c75-9ce6-548cf51ef788",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "FILE_KV",
+      "id": "528cc58c793c4cdb99e21acb1f931d86"
+    }
+  ],
+  "ai": { "binding": "AI", "remote": true },
+  "vars": { "APP_NAME": "AITHERIX", "MAX_UPLOAD_MB": "8" }
+}
