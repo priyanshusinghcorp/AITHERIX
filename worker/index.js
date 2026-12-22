@@ -369,7 +369,7 @@ async function callOpenAICompatible(env, provider, model, effort, systemPrompt, 
     else body.reasoning = { effort, exclude: true };
   }
   const headers = { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' };
-  if (provider === 'openrouter') { headers['HTTP-Referer'] = 'https://aitherix.aitherix.workers.dev'; headers['X-Title'] = 'AITHERIX'; }
+  if (provider === 'openrouter') { headers['HTTP-Referer'] = 'https://app.aitherix.workers.dev'; headers['X-Title'] = 'AITHERIX'; }
   const response = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(body) });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new ProviderError(data.error?.message || `${PROVIDER_LABELS[provider]} request failed (${response.status}).`, response.status, data.error?.code || 'provider_error');
@@ -515,7 +515,7 @@ async function openStreamingCandidate(env, candidate, effort, systemPrompt, mess
       else body.reasoning = { effort, exclude: true };
     }
     headers.Authorization = `Bearer ${key}`;
-    if (provider === 'openrouter') { headers['HTTP-Referer'] = 'https://aitherix.aitherix.workers.dev'; headers['X-Title'] = 'AITHERIX'; }
+    if (provider === 'openrouter') { headers['HTTP-Referer'] = 'https://app.aitherix.workers.dev'; headers['X-Title'] = 'AITHERIX'; }
   }
 
   const response = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(body), signal });
