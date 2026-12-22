@@ -37,7 +37,3 @@ npm run dev
 
 - Keep `.env.production`, `.dev.vars`, `.worker-secrets`, and API keys out of Git.
 - Always review generated code before running it.
-
-## License
-
-MIT — see [LICENSE](LICENSE).

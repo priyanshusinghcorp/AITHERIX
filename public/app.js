@@ -771,14 +771,102 @@ async function sendMessage(text) {
 
   let meta = null;
   let turnTracking = { conversationId: null, userMessageId: null, assistantMessageId: null };
-  let rafPending = false;
-  const scheduleBubbleUpdate = () => {
-    if (rafPending) return;
-    rafPending = true;
-    requestAnimationFrame(() => {
-      rafPending = false;
-      updateStreamingBubble(assistantMessage);
-      scrollToBottom(false);
+  let fullText = '';
+  let displayedLen = 0;
+  let carry = 0;
+  let lastTick = 0;
+  let lastRender = 0;
+  let drainRafId = null;
+  let drainDone = false;
+  let resolveDrain = null;
+  let drainStoppedByUser = false;
+
+  const stopDrain = () => {
+    if (drainRafId !== null) {
+      cancelAnimationFrame(drainRafId);
+      drainRafId = null;
+    }
+    lastTick = 0;
+    if (resolveDrain) {
+      const done = resolveDrain;
+      resolveDrain = null;
+      done();
+    }
+  };
+
+  const renderTick = now => {
+    drainRafId = null;
+    const dt = lastTick ? Math.min((now - lastTick) / 1000, 0.05) : (1 / 60);
+    lastTick = now;
+
+    const backlog = fullText.length - displayedLen;
+    if (backlog > 0) {
+      // Pace output smoothly so long replies stay easy to read instead of dumping all at once.
+      const charsPerSec = Math.min(130, Math.max(70, 55 + backlog * 0.04));
+      carry += charsPerSec * dt;
+      const step = Math.floor(carry);
+      if (step > 0) {
+        carry -= step;
+        let nextLen = Math.min(fullText.length, displayedLen + step);
+        if (nextLen < fullText.length) {
+          const code = fullText.charCodeAt(nextLen - 1);
+          if (code >= 0xd800 && code <= 0xdbff) nextLen += 1;
+        }
+        displayedLen = nextLen;
+        assistantMessage.content = fullText.slice(0, displayedLen);
+        if (now - lastRender >= 33 || displayedLen === fullText.length) {
+          lastRender = now;
+          updateStreamingBubble(assistantMessage);
+          scrollToBottom(false);
+        }
+      }
+    }
+
+    if (displayedLen < fullText.length) {
+      drainRafId = requestAnimationFrame(renderTick);
+    } else {
+      lastTick = 0;
+      if (drainDone && resolveDrain) {
+        const done = resolveDrain;
+        resolveDrain = null;
+        done();
+      }
+    }
+  };
+
+  const ensureDrain = () => {
+    if (drainRafId === null && displayedLen < fullText.length) {
+      drainRafId = requestAnimationFrame(renderTick);
+    }
+  };
+
+  const finishDrain = () => {
+    drainDone = true;
+    if (displayedLen >= fullText.length || document.visibilityState === 'hidden') {
+      displayedLen = fullText.length;
+      assistantMessage.content = fullText;
+      stopDrain();
+      return Promise.resolve();
+    }
+    return new Promise(resolve => {
+      resolveDrain = resolve;
+      const onAbort = () => {
+        drainStoppedByUser = true;
+        displayedLen = fullText.length;
+        assistantMessage.content = fullText;
+        stopDrain();
+      };
+      if (state.abortController?.signal.aborted) {
+        onAbort();
+        return;
+      }
+      state.abortController?.signal.addEventListener('abort', onAbort, { once: true });
+      const origResolve = resolveDrain;
+      resolveDrain = () => {
+        state.abortController?.signal.removeEventListener('abort', onAbort);
+        origResolve();
+      };
+      ensureDrain();
     });
   };
 
@@ -836,14 +924,12 @@ async function sendMessage(text) {
         assistantMessage.provider = event.actualProvider;
         assistantMessage.model = event.actualModel;
         state.activeConversation = { ...(state.activeConversation || {}), id: event.conversationId };
-        scheduleBubbleUpdate();
+        updateStreamingBubble(assistantMessage);
       } else if (event.type === 'delta') {
-        assistantMessage.content += event.text || '';
-        scheduleBubbleUpdate();
+        fullText += event.text || '';
+        ensureDrain();
       } else if (event.type === 'done') {
         streamDone = true;
-        assistantMessage.streaming = false;
-        updateStreamingBubble(assistantMessage);
       } else if (event.type === 'error') {
         throw new Error(event.error || 'The response stream failed.');
       }
@@ -862,17 +948,25 @@ async function sendMessage(text) {
 
     if (!meta) throw new Error('The provider stream ended before sending response metadata.');
     if (!streamDone) throw new Error('The stream ended before the model finished its response.');
-    if (!assistantMessage.content.trim()) throw new Error('The provider returned an empty response.');
+    if (!fullText.trim()) throw new Error('The provider returned an empty response.');
+
+    await finishDrain();
+    assistantMessage.streaming = false;
+    updateStreamingBubble(assistantMessage);
+    scrollToBottom(false);
 
     state.attached = [];
     renderAttachmentPreview();
     await loadProjectConversationsOnly();
     await loadConversationMessages();
     setSaveStatus('saved');
-    if (meta.fallbackUsed) {
+    if (drainStoppedByUser) {
+      toast('Display finished early. Full reply saved.');
+    } else if (meta.fallbackUsed) {
       toast(`Fallback used: ${meta.actualProviderName} · ${meta.actualModel}. Your selected model stays active.`);
     }
   } catch (error) {
+    stopDrain();
     if (error.name === 'AbortError') {
       assistantMessage.streaming = false;
       assistantMessage.status = 'interrupted';
@@ -895,7 +989,7 @@ async function sendMessage(text) {
         renderMessages();
         scrollToBottom(true);
         setSaveStatus('saved');
-        toast(assistantMessage.content.trim() ? 'Generation stopped. Partial reply saved.' : 'Generation stopped.');
+        toast(fullText.trim() ? 'Generation stopped. Partial reply saved.' : 'Generation stopped.');
       } else if (turnTracking.assistantMessageId || turnTracking.userMessageId) {
         assistantMessage.syncPending = true;
         renderMessages();
@@ -921,6 +1015,7 @@ async function sendMessage(text) {
       toast(error.message, 'error');
     }
   } finally {
+    stopDrain();
     state.sending = false;
     state.abortController = null;
     sendBtn.classList.remove('stop-mode');
