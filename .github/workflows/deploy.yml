@@ -37,6 +37,7 @@ jobs:
           [ -z "$GROQ_API_KEY" ] || printf 'GROQ_API_KEY=%s\n' "$GROQ_API_KEY" >> .worker-secrets
           [ -z "$OPENROUTER_API_KEY" ] || printf 'OPENROUTER_API_KEY=%s\n' "$OPENROUTER_API_KEY" >> .worker-secrets
           npx wrangler deploy --secrets-file .worker-secrets
+          npx wrangler deploy --name aitherix --secrets-file .worker-secrets
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
