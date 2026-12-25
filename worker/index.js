@@ -1935,7 +1935,7 @@ async function routeApi(request, env, ctx = null) {
         env.DB.prepare('SELECT id, title, updated_at FROM conversations WHERE project_id = ? ORDER BY updated_at DESC, rowid DESC LIMIT 1').bind(match[1]).first(),
       ]);
       if (!project) return json({ error: 'Project not found.' }, 404);
-      let recent = [];
+      let recent = []; 
       if (conversations) {
         const rows = await env.DB.prepare('SELECT role, content FROM messages WHERE conversation_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 8').bind(conversations.id).all();
         recent = (rows.results || []).reverse();
