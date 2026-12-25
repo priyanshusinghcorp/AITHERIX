@@ -65,7 +65,7 @@ class ProviderError extends Error {
   }
 }
 
-// ---------- Helpers & Auth ----------
+// Helpers & auth
 const now = () => new Date().toISOString();
 const id = () => crypto.randomUUID();
 const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), { status, headers: { ...JSON_HEADERS, ...headers } });
@@ -239,7 +239,7 @@ async function hasFallbackColumn(env) {
   return found;
 }
 
-// ---------- KV Storage ----------
+// KV file storage
 function toFileBytes(value) {
   if (typeof value === 'string') return new TextEncoder().encode(value);
   if (value instanceof ArrayBuffer) return new Uint8Array(value);
@@ -299,7 +299,7 @@ async function getProject(env, projectId) {
   return env.DB.prepare('SELECT * FROM projects WHERE id = ?').bind(projectId).first();
 }
 
-// ---------- BYOK (Bring Your Own Key) ----------
+// User-provided API keys (BYOK)
 function isSafeCustomBaseUrl(rawUrl) {
   try {
     const parsed = new URL(String(rawUrl || '').trim());
@@ -415,7 +415,7 @@ function getProviderStatus(env, byokKeys = {}) {
   return list;
 }
 
-// ---------- Model Catalog, Capabilities & Limits ----------
+// Model catalog and limits
 function inferModelCapabilities(provider, modelId, meta = {}) {
   const idLower = String(modelId || '').toLowerCase();
   const inputMods = Array.isArray(meta?.architecture?.input_modalities) ? meta.architecture.input_modalities : [];
@@ -634,7 +634,7 @@ function modelSupportsVision(provider, modelId, byokKeys = {}) {
   return inferModelCapabilities(provider, modelId).vision;
 }
 
-// ---------- Image Generation Intent ----------
+// Image generation prompt check
 function detectImageGenerationIntent(text) {
   const raw = String(text || '').trim();
   if (!raw || raw.length > 500) return false;
@@ -708,7 +708,7 @@ function trimHistoryForCompactFallback(messages) {
   });
 }
 
-// ---------- Message Formatting ----------
+// Provider message formatting
 function normalizeGeminiContents(messages, attachments, { systemPrefix = '' } = {}) {
   const raw = [];
   for (let i = 0; i < messages.length; i++) {
@@ -787,7 +787,7 @@ function extractOpenAIErrorMessage(data, fallbackLabel, status) {
   return data?.error?.message || `${fallbackLabel} request failed (${status}).`;
 }
 
-// ---------- Unified Provider Request Path ----------
+// Shared provider request call
 async function executeProviderCall(env, candidate, effort, systemPrompt, messages, attachments, { stream = false, signal = null } = {}) {
   const { provider, model, key, custom } = candidate;
   const label = custom?.label || PROVIDER_LABELS[provider] || provider;
@@ -901,7 +901,7 @@ async function executeProviderCall(env, candidate, effort, systemPrompt, message
   return { kind: 'single', reply, usage: data.usage || data.usageMetadata || null };
 }
 
-// ---------- Image Generation Pipeline ----------
+// Image generation
 async function generateImageWithProviders(env, prompt, { preferredProvider = '', preferredModel = '', byokKeys = {} } = {}) {
   const candidates = [];
   const pushCandidate = (provider, model, cred) => {
@@ -1001,7 +1001,7 @@ async function saveGeneratedImageFile(env, projectId, prompt, bytes, contentType
   return { id: fileId, name: fileName, content_type: contentType, size: bytes.byteLength, url: `/api/files/${fileId}/download`, created_at: timestamp };
 }
 
-// ---------- Candidate List Builder ----------
+// Fallback candidate order
 function buildChatCandidates(env, requestedProvider, requestedModel, { autoFallback = true, hasImages = false, byokKeys = {} } = {}) {
   const candidates = [];
   const addForProvider = (provider, model, isFallback, routingNote = '') => {
@@ -1058,7 +1058,7 @@ function buildChatCandidates(env, requestedProvider, requestedModel, { autoFallb
   return candidates;
 }
 
-// ---------- Persistence Helper ----------
+// Save assistant message
 async function insertAssistantMessage(env, { assistantMessageId, conversationId, content, provider, model, status, attachmentsJson = '[]', fallbackInfo = null }) {
   const withFallbackCol = await hasFallbackColumn(env);
   const fallbackJson = fallbackInfo ? JSON.stringify(fallbackInfo) : '';
@@ -1072,7 +1072,7 @@ async function insertAssistantMessage(env, { assistantMessageId, conversationId,
   }
 }
 
-// ---------- Unified Chat Handler (JSON + SSE) ----------
+// Chat handler (JSON and SSE)
 async function handleChatRequest(request, env, ctx = null, { stream = false } = {}) {
   requireDb(env);
   const body = await readJson(request);
@@ -1485,7 +1485,7 @@ async function handleChatRequest(request, env, ctx = null, { stream = false } = 
   });
 }
 
-// ---------- Provider Connection Test ----------
+// Test a provider key or binding
 async function testProvider(request, env) {
   const body = await readJson(request);
   const provider = body.provider || 'groq';
@@ -1514,7 +1514,7 @@ async function testProvider(request, env) {
   }
 }
 
-// ---------- Router ----------
+// API router
 async function routeApi(request, env, ctx = null) {
   const url = new URL(request.url);
   const path = url.pathname;

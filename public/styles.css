@@ -174,11 +174,16 @@ svg { display: block; flex-shrink: 0; }
   width: 30px;
   height: 30px;
   border-radius: 7px;
-  color: var(--accent-fg);
-  background: var(--accent);
-  font: 600 15px var(--font-mono);
+  color: #ffffff;
+  background: var(--panel-2);
+  border: 1px solid var(--border-strong);
+  font: 700 14.5px var(--font-mono);
   line-height: 1;
-  box-shadow: 0 4px 16px var(--accent-glow);
+}
+:root[data-theme="light"] .brand-mark {
+  color: #000000;
+  background: #f1f3f5;
+  border-color: rgba(15, 23, 42, 0.14);
 }
 .brand-mark svg { width: 16px; height: 16px; }
 .brand-mark.large {
@@ -2046,12 +2051,7 @@ svg { display: block; flex-shrink: 0; }
   }
 }
 
-/* ==========================================================================
-   v1.2 Fixes & Enhancements: Flicker-Free Streaming, Mobile Tables,
-   Fallback Banners, Vision/Image UI, Generated Images & BYOK Keys
-   ========================================================================== */
-
-/* 1. Flicker-free streaming & mobile GPU stability */
+/* Streaming smoothness & mobile stability */
 .chat-scroll {
   -webkit-overflow-scrolling: touch;
   overflow-anchor: auto;
@@ -2084,7 +2084,7 @@ svg { display: block; flex-shrink: 0; }
   }
 }
 
-/* 2. Fallback & vision-routing banner on replies */
+/* Fallback and routing banner */
 .fallback-banner {
   margin: 4px 0 8px;
   padding: 9px 11px;
@@ -2188,7 +2188,7 @@ svg { display: block; flex-shrink: 0; }
 .error-action-card .error-title { font-weight: 600; color: var(--red); }
 .error-action-buttons { display: flex; flex-wrap: wrap; gap: 7px; }
 
-/* 3. Responsive Markdown Tables (Card view on mobile + Copy CSV) */
+/* Responsive markdown tables */
 .md-table-block {
   margin: 12px 0;
   border-radius: 12px;
@@ -2303,7 +2303,7 @@ svg { display: block; flex-shrink: 0; }
   .md-table-block.force-table .md-table { min-width: 480px; }
 }
 
-/* 4. Generated image cards & lightbox */
+/* Generated image cards and lightbox */
 .generated-image-card {
   margin-top: 10px;
   max-width: min(520px, 100%);
@@ -2390,7 +2390,7 @@ svg { display: block; flex-shrink: 0; }
   line-height: 1;
 }
 
-/* 5. Model capability filter, badges, vision hint & image mode button */
+/* Model capability filter and image mode */
 .capability-filter {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -2475,7 +2475,7 @@ svg { display: block; flex-shrink: 0; }
   .image-mode-btn { padding: 0 8px; }
 }
 
-/* 6. BYOK Settings Modal ("Paste your own key") */
+/* API keys modal */
 .settings-tabs {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2602,10 +2602,6 @@ svg { display: block; flex-shrink: 0; }
 .suggestion:nth-child(2) .suggestion-icon { background: var(--teal-soft); color: var(--teal); }
 .suggestion:nth-child(3) .suggestion-icon { background: var(--brain-soft); color: var(--brain); }
 .suggestion:nth-child(4) .suggestion-icon { background: var(--amber-soft); color: var(--amber); }
-.brand-mark {
-  background: var(--accent-2);
-  color: #ffffff;
-}
 :root[data-theme="dark"] .sidebar {
   background: #000000;
 }

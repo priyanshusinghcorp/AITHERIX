@@ -574,9 +574,7 @@ function finalizeStreamingRow(assistantMessage) {
   updateScrollButton();
 }
 
-// ============================================================================
-// Sidebar & Navigation Rendering
-// ============================================================================
+// Sidebar and navigation
 function renderProjects() {
   $('#project-list').innerHTML = state.projects.map(project => {
     const isActive = project.id === state.activeProject?.id;
@@ -885,9 +883,7 @@ function resetEditor() {
   updateLineCount();
 }
 
-// ============================================================================
-// Data Loading
-// ============================================================================
+// Data loading
 async function refreshHealth() {
   state.health = await api('/api/health');
   state.providers = state.health.providers || [];
@@ -999,9 +995,7 @@ function updateFileCount() {
   if (sidebarBadge) sidebarBadge.textContent = String(state.files.length);
 }
 
-// ============================================================================
-// Streaming Chat Send & Stop Flow
-// ============================================================================
+// Streaming chat send & stop
 function restoreComposerText(text) {
   const input = $('#prompt-input');
   if (!input || !text) return;
@@ -1378,9 +1372,7 @@ async function sendMessage(text, { fromComposer = false, forceImage = false, ski
   }
 }
 
-// ============================================================================
-// Files, Upload, Drag-and-Drop & Code Editor
-// ============================================================================
+// Files, uploads, and editor
 async function extractFileText(file) {
   const extension = file.name.split('.').pop().toLowerCase();
   const textTypes = ['txt','md','markdown','json','csv','tsv','html','htm','css','js','jsx','ts','tsx','mjs','cjs','py','java','c','cpp','h','hpp','cs','go','rs','php','rb','sh','sql','yaml','yml','toml','ini','xml','svg','env','log'];
@@ -1877,9 +1869,7 @@ async function attachCurrentFile() {
   }
 }
 
-// ============================================================================
-// Project Brain & Checkpoints
-// ============================================================================
+// Project Brain and checkpoints
 async function loadMemory() {
   if (!state.activeProject) return;
   try {
@@ -2507,9 +2497,7 @@ async function guardNotSending() {
   return true;
 }
 
-// ============================================================================
-// Theme, Auth & Initialization
-// ============================================================================
+// Theme, auth, and startup
 function applyTheme(theme) {
   const value = theme === 'light' ? 'light' : 'dark';
   document.documentElement.setAttribute('data-theme', value);
@@ -2625,9 +2613,7 @@ async function startWorkspace() {
   }
 }
 
-// ============================================================================
-// Event Bindings
-// ============================================================================
+// Event listeners
 $('#provider-select').addEventListener('change', async event => {
   state.selectedProvider = event.target.value;
   await loadModels(state.selectedProvider);
