@@ -32,8 +32,8 @@ const DEFAULT_MODELS = {
   ],
   cloudflare: [
     { id: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', name: 'Llama 3.3 70B Fast', efforts: [], defaultEffort: 'auto', capabilities: { vision: false, imageGen: false, reasoning: false, code: true }, kind: 'chat' },
-    { id: '@cf/meta/llama-3.2-11b-vision-instruct', name: 'Llama 3.2 11B Vision', efforts: [], defaultEffort: 'auto', capabilities: { vision: true, imageGen: false, reasoning: false, code: false }, kind: 'chat' },
     { id: '@cf/mistralai/mistral-small-3.1-24b-instruct', name: 'Mistral Small 3.1 24B Vision', efforts: [], defaultEffort: 'auto', capabilities: { vision: true, imageGen: false, reasoning: false, code: true }, kind: 'chat' },
+    { id: '@cf/meta/llama-3.2-11b-vision-instruct', name: 'Llama 3.2 11B Vision', efforts: [], defaultEffort: 'auto', capabilities: { vision: true, imageGen: false, reasoning: false, code: false }, kind: 'chat' },
     { id: '@cf/qwen/qwen2.5-coder-32b-instruct', name: 'Qwen 2.5 Coder 32B', efforts: [], defaultEffort: 'auto', capabilities: { vision: false, imageGen: false, reasoning: false, code: true }, kind: 'chat' },
     { id: '@cf/meta/llama-3.1-8b-instruct-fast', name: 'Llama 3.1 8B Fast', efforts: [], defaultEffort: 'auto', capabilities: { vision: false, imageGen: false, reasoning: false, code: false }, kind: 'chat' },
     { id: '@cf/black-forest-labs/flux-1-schnell', name: 'FLUX.1 Schnell (Image)', efforts: [], defaultEffort: 'auto', capabilities: { vision: false, imageGen: true, reasoning: false, code: false }, kind: 'image' },
@@ -617,7 +617,7 @@ function getBestVisionModel(provider, byokKeys = {}) {
   if (provider === 'gemini') return 'gemini-2.5-flash';
   if (provider === 'groq') return 'meta-llama/llama-4-scout-17b-16e-instruct';
   if (provider === 'openrouter') return 'google/gemma-3-27b-it:free';
-  if (provider === 'cloudflare') return '@cf/meta/llama-3.2-11b-vision-instruct';
+  if (provider === 'cloudflare') return '@cf/mistralai/mistral-small-3.1-24b-instruct';
   if (provider === 'custom' && byokKeys?.custom?.vision) return byokKeys.custom.model;
   return null;
 }
@@ -763,7 +763,12 @@ function extractCloudflareText(result) {
 }
 
 function extractStreamDelta(provider, payload) {
-  if (provider === 'gemini') return (payload.candidates?.[0]?.content?.parts || []).map(part => part.text || '').join('');
+  if (provider === 'gemini') {
+    return (payload.candidates?.[0]?.content?.parts || [])
+      .filter(part => !part.thought)
+      .map(part => part.text || '')
+      .join('');
+  }
   const content = payload.choices?.[0]?.delta?.content;
   if (typeof content === 'string') return content;
   if (Array.isArray(content)) return content.map(part => part.text || '').join('');
@@ -797,6 +802,10 @@ async function executeProviderCall(env, candidate, effort, systemPrompt, message
     try {
       result = await env.AI.run(model, { messages: cfMessages, max_tokens: maxTokens });
     } catch (err) {
+      const errMsg = String(err?.message || err || '');
+      if (/5016|must submit the prompt 'agree'/i.test(errMsg)) {
+        throw new ProviderError(`Cloudflare model ${model} requires one-time license acceptance in your Cloudflare account (error 5016).`, 403, 'license_required');
+      }
       // Some Workers AI vision models expect a flat prompt + image byte array instead of image_url parts.
       if (useVision) {
         const img = normalizeImageDataUrl(attachments.find(isRasterImageAttachment));
@@ -886,7 +895,7 @@ async function executeProviderCall(env, candidate, effort, systemPrompt, message
 
   const data = await response.json().catch(() => ({}));
   const reply = provider === 'gemini'
-    ? (data.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('').trim()
+    ? (data.candidates?.[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('').trim()
     : (typeof data.choices?.[0]?.message?.content === 'string' ? data.choices[0].message.content.trim() : '');
   if (!reply) throw new ProviderError(`${label} returned an empty or unsupported response.`, 502, 'empty_response');
   return { kind: 'single', reply, usage: data.usage || data.usageMetadata || null };

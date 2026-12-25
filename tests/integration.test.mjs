@@ -465,7 +465,7 @@ const visionRes = await call('/api/chat', {
 }, cookie);
 assert.equal(visionRes.status, 200);
 const visionJson = await visionRes.json();
-assert.equal(cfVisionModelUsed, '@cf/meta/llama-3.2-11b-vision-instruct', 'Image attachment must auto-route to a vision model.');
+assert.equal(cfVisionModelUsed, '@cf/mistralai/mistral-small-3.1-24b-instruct', 'Image attachment must auto-route to a vision model.');
 assert.equal(visionJson.fallbackUsed, true);
 assert.match(visionJson.fallbackInfo.routingNote, /cannot read images/i);
 

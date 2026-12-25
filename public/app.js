@@ -381,7 +381,11 @@ function renderGeneratedImages(attachments) {
 
 function messageHtml(message, index, total, previousAssistant = null, isNew = false) {
   const role = message.role;
-  const label = role === 'user' ? 'You' : (message.provider ? providerName(message.provider) : 'AI assistant');
+  const label = role === 'user'
+    ? 'You'
+    : (message.errorCard
+      ? (message.errorCard.attempts?.length > 1 ? 'All providers failed' : (message.errorCard.attempts?.[0]?.providerName || (message.provider ? providerName(message.provider) : 'AI assistant')))
+      : (message.provider ? providerName(message.provider) : 'AI assistant'));
   const visibleContent = role === 'user' ? String(message.content || '').split(/\n\n\[Attached file:/)[0] : (message.content || '');
   let content = renderMarkdown(visibleContent, message.id || `msg-${index}`);
   if (role === 'assistant' && message.streaming) {
@@ -416,6 +420,9 @@ function messageHtml(message, index, total, previousAssistant = null, isNew = fa
     ? `<div class="error-action-card" role="alert">
         <span class="error-title">Could not generate reply</span>
         <span>${escapeHtml(message.errorCard.message)}</span>
+        ${Array.isArray(message.errorCard.attempts) && message.errorCard.attempts.length
+          ? `<details class="fallback-attempts" open><summary>All ${message.errorCard.attempts.length} attempted model${message.errorCard.attempts.length === 1 ? '' : 's'} failed</summary>${message.errorCard.attempts.map(a => `<div class="fallback-attempt-row">• ${escapeHtml(a.providerName || providerName(a.provider))} / ${escapeHtml(a.model)}${a.keySource === 'byok' ? ' [your key]' : ''}: ${escapeHtml(a.reason || `HTTP ${a.status}`)}</div>`).join('')}</details>`
+          : ''}
         <div class="error-action-buttons">
           <button type="button" class="subtle-button" data-retry-prompt="${escapeHtml(message.errorCard.prompt || '')}">Retry</button>
           <button type="button" class="subtle-button" data-open-keys="1">Paste your own API key</button>
@@ -1205,7 +1212,9 @@ async function sendMessage(text, { fromComposer = false, forceImage = false, ski
     if (!response.ok) {
       const contentType = response.headers.get('content-type') || '';
       const errorData = contentType.includes('application/json') ? await response.json() : { error: await response.text() };
-      throw new Error(errorData.error || `Request failed (${response.status})`);
+      const err = new Error(errorData.error || `Request failed (${response.status})`);
+      err.attempts = Array.isArray(errorData.attempts) ? errorData.attempts : [];
+      throw err;
     }
     const responseConversationId = response.headers.get('x-conversation-id');
     turnTracking = {
@@ -1346,7 +1355,7 @@ async function sendMessage(text, { fromComposer = false, forceImage = false, ski
       toast(`Stream interrupted: ${error.message}`, 'error');
     } else {
       assistantMessage.streaming = false;
-      assistantMessage.errorCard = { message: error.message, prompt: text };
+      assistantMessage.errorCard = { message: error.message, prompt: text, attempts: error.attempts || [] };
       setSaveStatus('error', 'Error');
       setTimeout(() => { if (!state.sending && !state.fileDirty && !state.memoryDirty) setSaveStatus('saved'); }, 4000);
       finalizeStreamingRow(assistantMessage);
