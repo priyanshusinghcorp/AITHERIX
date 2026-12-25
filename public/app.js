@@ -2520,7 +2520,7 @@ function applyTheme(theme) {
     btn.title = value === 'light' ? 'Switch to dark theme' : 'Switch to light theme';
   }
   const meta = $('#theme-color-meta');
-  if (meta) meta.setAttribute('content', value === 'light' ? '#f9f9fb' : '#0f1013');
+  if (meta) meta.setAttribute('content', value === 'light' ? '#ffffff' : '#000000');
 }
 
 function showLoginScreen() {
