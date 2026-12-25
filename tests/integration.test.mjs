@@ -12,7 +12,7 @@ class FakeD1 {
     this.completeInsertGate = null;
   }
   async migrate() {
-    for (const file of ['0001_initial.sql', '0002_security_and_checkpoint_snapshots.sql', '0003_query_indexes.sql']) {
+    for (const file of ['0001_initial.sql', '0002_security_and_checkpoint_snapshots.sql', '0003_query_indexes.sql', '0004_fallback_metadata.sql']) {
       this.sqlite.exec(await readFile(new URL(`../migrations/${file}`, import.meta.url), 'utf8'));
     }
   }
@@ -397,6 +397,117 @@ assert.equal(await download.text(), 'checkpoint file content');
 const deleteResponse = await call(`/api/projects/${project.id}`, { method: 'DELETE' }, cookie);
 assert.equal(deleteResponse.status, 200);
 assert.equal(FILE_KV.items.size, 0);
+
+// New feature checks: Groq max_tokens cap, 413 fallback reason persisted, vision auto-routing,
+// image generation intent saving to KV/D1, BYOK keys & /api/providers/test.
+const featureProj = (await (await call('/api/projects', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Feature tests' }) }, cookie)).json()).project;
+const featureConv = (await (await call(`/api/projects/${featureProj.id}/conversations`, { method: 'POST', body: '{}' }, cookie)).json()).conversation;
+
+// 1) Groq per-model max_tokens & 413 Request Too Large falls back to Cloudflare with persisted fallback_json
+let seenGroqMaxTokens = null;
+globalThis.fetch = async (url, init) => {
+  if (String(url).includes('api.groq.com')) {
+    const parsed = JSON.parse(init.body);
+    seenGroqMaxTokens = parsed.max_tokens;
+    return new Response(JSON.stringify({ error: { message: 'Request too large for model on tokens per minute (TPM)' } }), { status: 413, headers: { 'content-type': 'application/json' } });
+  }
+  return originalFetch(url, init);
+};
+const fallbackRes = await call('/api/chat', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({
+    projectId: featureProj.id,
+    conversationId: featureConv.id,
+    text: 'Explain recursion simply.',
+    provider: 'groq',
+    model: 'llama-3.1-8b-instant',
+    autoFallback: true,
+  }),
+}, cookie);
+globalThis.fetch = originalFetch;
+assert.equal(fallbackRes.status, 200);
+assert.equal(seenGroqMaxTokens, 2048, 'Groq llama-3.1-8b-instant must cap max_tokens to 2048.');
+const fallbackJson = await fallbackRes.json();
+assert.equal(fallbackJson.fallbackUsed, true);
+assert.equal(fallbackJson.actualProvider, 'cloudflare');
+assert.match(fallbackJson.fallbackInfo.attempts[0].reason, /413|too large/i);
+
+const savedFeatureMsgs = (await (await call(`/api/conversations/${featureConv.id}/messages`, {}, cookie)).json()).messages;
+const lastSaved = savedFeatureMsgs.at(-1);
+assert.ok(lastSaved.fallback_json, 'Fallback reason must be persisted in D1.');
+assert.equal(JSON.parse(lastSaved.fallback_json).attempts[0].status, 413);
+
+// 2) Vision auto-routing when attaching image to text-only Groq model
+let cfVisionModelUsed = null;
+const origAi = env.AI;
+env.AI = {
+  async run(model, input) {
+    cfVisionModelUsed = model;
+    if (model.includes('flux')) return { image: btoa('fake-image-bytes-'.repeat(8)) };
+    return { response: `Saw image with ${model}` };
+  },
+};
+const savedGroqKey = env.GROQ_API_KEY;
+env.GROQ_API_KEY = '';
+const visionRes = await call('/api/chat', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({
+    projectId: featureProj.id,
+    conversationId: featureConv.id,
+    text: 'What is in this photo?',
+    provider: 'cloudflare',
+    model: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+    attachments: [{ name: 'pic.jpg', type: 'image/jpg', size: 120, dataUrl: 'data:image/jpg;base64,AAAA' }],
+    autoFallback: true,
+  }),
+}, cookie);
+assert.equal(visionRes.status, 200);
+const visionJson = await visionRes.json();
+assert.equal(cfVisionModelUsed, '@cf/meta/llama-3.2-11b-vision-instruct', 'Image attachment must auto-route to a vision model.');
+assert.equal(visionJson.fallbackUsed, true);
+assert.match(visionJson.fallbackInfo.routingNote, /cannot read images/i);
+
+// 3) Image generation intent ("make a car image") generates & stores a real file in KV/D1
+const imgRes = await call('/api/chat', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({
+    projectId: featureProj.id,
+    conversationId: featureConv.id,
+    text: 'make a car image',
+    provider: 'cloudflare',
+    model: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+  }),
+}, cookie);
+assert.equal(imgRes.status, 200);
+const imgJson = await imgRes.json();
+assert.ok(imgJson.generatedImage?.url, 'Image intent must return a generated image attachment.');
+assert.match(imgJson.actualModel, /flux/i);
+const imgDownload = await call(imgJson.generatedImage.url + '?inline=1', {}, cookie);
+assert.equal(imgDownload.status, 200);
+assert.match(imgDownload.headers.get('content-disposition') || '', /^inline;/);
+
+// 4) BYOK key overrides / enables provider & /api/providers/test works
+const testByokRes = await call('/api/providers/test', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ provider: 'groq', byokKeys: { groq: { key: 'user-pasted-groq-key', prefer: true } } }),
+}, cookie);
+const testByokData = await testByokRes.json();
+assert.equal(testByokRes.status, 200);
+assert.equal(typeof testByokData.ok, 'boolean');
+
+const modelsRes = await call('/api/models?provider=cloudflare', {}, cookie);
+const cfModels = (await modelsRes.json()).models;
+assert.ok(cfModels.some(m => m.id === '@cf/meta/llama-3.3-70b-instruct-fp8-fast'), 'Cloudflare must not default to deprecated llama-3.1-8b-instruct.');
+assert.ok(cfModels.some(m => m.capabilities?.vision), 'Cloudflare model list must advertise vision models.');
+assert.ok(cfModels.some(m => m.capabilities?.imageGen), 'Cloudflare model list must advertise image generation models.');
+
+env.AI = origAi;
+env.GROQ_API_KEY = savedGroqKey;
+await call(`/api/projects/${featureProj.id}`, { method: 'DELETE' }, cookie);
 
 // D1 keeps this lockout even though the Worker request handlers are separate calls.
 for (let attempt = 1; attempt <= 10; attempt++) {

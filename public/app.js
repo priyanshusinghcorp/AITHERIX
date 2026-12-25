@@ -23,7 +23,57 @@ const ICONS = {
   learn: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>`,
   brain: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/><path d="M17.599 6.5a3 3 0 0 0 .399-1.375"/><path d="M6.003 5.125A3 3 0 0 0 6.401 6.5"/><path d="M3.477 10.896a4 4 0 0 1 .585-.396"/><path d="M19.938 10.5a4 4 0 0 1 .585.396"/><path d="M6 18a4 4 0 0 1-1.967-.516"/><path d="M19.967 17.484A4 4 0 0 1 18 18"/></svg>`,
   search: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>`,
+  warn: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>`,
+  image: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>`,
+  key: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>`,
+  download: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`,
 };
+
+const BYOK_STORAGE_KEY = 'aitherix-byok-keys';
+
+function loadByokKeys() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(BYOK_STORAGE_KEY) || '{}');
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveByokKeys(keys) {
+  try {
+    localStorage.setItem(BYOK_STORAGE_KEY, JSON.stringify(keys || {}));
+  } catch { /* ignore storage errors */ }
+}
+
+function getByokPayload() {
+  const raw = state.byokKeys || {};
+  const out = {};
+  for (const p of ['groq', 'gemini', 'openrouter']) {
+    const entry = raw[p];
+    const key = typeof entry?.key === 'string' ? entry.key.trim() : '';
+    if (key) out[p] = { key, prefer: Boolean(entry.prefer) };
+  }
+  const c = raw.custom;
+  if (c?.key?.trim() && c?.baseUrl?.trim() && c?.model?.trim()) {
+    out.custom = {
+      key: c.key.trim(),
+      baseUrl: c.baseUrl.trim(),
+      model: c.model.trim(),
+      label: (c.label || 'Custom API').trim(),
+      vision: Boolean(c.vision),
+      prefer: true,
+    };
+  }
+  return out;
+}
+
+function attachByokHeader(headers) {
+  const payload = getByokPayload();
+  if (Object.keys(payload).length) {
+    try { headers.set('x-aitherix-byok', JSON.stringify(payload)); } catch { /* ignore */ }
+  }
+}
 
 const state = {
   authRequired: false, authenticated: false, health: null, providers: [],
@@ -32,8 +82,9 @@ const state = {
   autoFallback: true, view: 'chat', files: [], activeFile: null, fileContent: '', fileDirty: false,
   fileSearch: '', memory: { summary: '', currentTask: '', completed: [], decisions: [], nextSteps: [] },
   memoryDirty: false, attached: [], checkpoints: [], sending: false, abortController: null,
-  chatSearch: '', codeBlocks: new Map(), autoScroll: true, speakingMessageId: null,
+  chatSearch: '', codeBlocks: new Map(), tableData: new Map(), autoScroll: true, speakingMessageId: null,
   activeRecognition: null, activePreviewUrl: null, uploading: [],
+  capFilter: 'all', imageMode: false, byokKeys: loadByokKeys(),
 };
 
 const TEXT_FILE_RE = /\.(txt|md|markdown|json|csv|tsv|html?|css|js|jsx|ts|tsx|mjs|cjs|py|java|c|cpp|h|hpp|cs|go|rs|php|rb|sh|sql|yaml|yml|toml|ini|xml|svg|env|gitignore|log)$/i;
@@ -44,6 +95,7 @@ async function api(path, options = {}) {
   if (options.body && !(options.body instanceof FormData) && !headers.has('content-type')) {
     headers.set('content-type', 'application/json');
   }
+  if (path.startsWith('/api/')) attachByokHeader(headers);
   const response = await fetch(path, { ...options, headers, credentials: 'same-origin' });
   const contentType = response.headers.get('content-type') || '';
   const data = contentType.includes('application/json') ? await response.json() : await response.text();
@@ -155,10 +207,8 @@ function scrollToBottom(force = false) {
   const panel = $('#chat-scroll');
   if (!panel) return;
   if (!force && !state.autoScroll) return;
-  requestAnimationFrame(() => {
-    panel.scrollTop = panel.scrollHeight;
-    updateScrollButton();
-  });
+  panel.scrollTop = panel.scrollHeight;
+  updateScrollButton();
 }
 
 // Markdown rendering
@@ -166,6 +216,7 @@ function scrollToBottom(force = false) {
 function renderMarkdown(source, messageId = 'msg') {
   const codeItems = [];
   const inlineItems = [];
+  const tableItems = [];
   let raw = String(source || '').replace(/\r\n/g, '\n');
 
   // Extract closed fenced code blocks first from RAW text so code stays unescaped for copy/save.
@@ -193,11 +244,12 @@ function renderMarkdown(source, messageId = 'msg') {
 
   let value = escapeHtml(raw);
 
-  // Links, bold, italic, strikethrough
+  // Links (only safe same-origin images allowed), bold, italic, strikethrough
+  value = value.replace(/!\[([^\]]*)\]\((\/api\/files\/[^)\s]+)\)/g, '<img class="inline-md-img" src="$2" alt="$1" loading="lazy" />');
   value = value.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
   value = value.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
   value = value.replace(/~~([^~]+)~~/g, '<del>$1</del>');
-  value = value.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+  value = value.replace(/(^|[^*\w])\*([^*\n]+)\*/g, '$1<em>$2</em>');
 
   // Horizontal rules & headings & blockquotes
   value = value.replace(/^[ \t]*(?:---|\*\*\*|___)[ \t]*$/gm, '<hr>');
@@ -206,15 +258,24 @@ function renderMarkdown(source, messageId = 'msg') {
   value = value.replace(/^# (.+)$/gm, '<h1>$1</h1>');
   value = value.replace(/^&gt; (.+)$/gm, '<blockquote>$1</blockquote>');
 
-  // Tables
-  value = value.replace(/((?:^\|.+\|\s*$\n?){2,})/gm, block => {
-    const rows = block.trim().split('\n').map(l => l.trim());
-    if (rows.length < 2 || !/^\|?[\s:-]+(\|[\s:-]+)+\|?$/.test(rows[1])) return block;
-    const splitRow = row => row.replace(/^\||\|$/g, '').split('|').map(c => c.trim());
-    const head = splitRow(rows[0]).map(c => `<th>${c}</th>`).join('');
-    const body = rows.slice(2).map(r => `<tr>${splitRow(r).map(c => `<td>${c}</td>`).join('')}</tr>`).join('');
-    return `<div class="md-table-wrap"><table class="md-table"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+  // Tables (with data-label attributes for responsive mobile card view + CSV copy)
+  value = value.replace(/((?:^[ \t]*\|?.+\|.+\s*$\n?){2,})/gm, block => {
+    const rows = block.trim().split('\n').map(l => l.trim()).filter(Boolean);
+    if (rows.length < 2 || !/^\|?[\s:|-]+\|[\s:|-]+\|?$/.test(rows[1]) || !rows[1].includes('-')) return block;
+    const splitRow = row => row.replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+    const headers = splitRow(rows[0]);
+    const headerPlain = headers.map(h => h.replace(/<[^>]+>/g, '').replace(/@@INL_(\d+)@@/g, (_m, i) => inlineItems[Number(i)] || '').trim());
+    const bodyRows = rows.slice(2).map(splitRow);
+    const tableKey = `${messageId}:tbl:${tableItems.length}`;
+    tableItems.push({ key: tableKey, headers: headerPlain, rows: bodyRows.map(r => r.map(c => c.replace(/<[^>]+>/g, '').replace(/@@INL_(\d+)@@/g, (_m, i) => inlineItems[Number(i)] || '').trim())) });
+    const headHtml = headers.map(c => `<th>${c}</th>`).join('');
+    const bodyHtml = bodyRows.map(cols => {
+      const cells = headers.map((_h, ci) => `<td data-label="${escapeHtml(headerPlain[ci] || `Column ${ci + 1}`)}">${cols[ci] ?? ''}</td>`).join('');
+      return `<tr>${cells}</tr>`;
+    }).join('');
+    return `\n<div class="md-table-block" data-table-key="${escapeHtml(tableKey)}"><div class="md-table-toolbar"><span>${bodyRows.length} row${bodyRows.length === 1 ? '' : 's'} · ${headers.length} cols</span><div class="md-table-toolbar-actions"><button type="button" data-table-toggle="${escapeHtml(tableKey)}">Cards / Table</button><button type="button" data-table-csv="${escapeHtml(tableKey)}">Copy CSV</button></div></div><div class="md-table-wrap"><table class="md-table"><thead><tr>${headHtml}</tr></thead><tbody>${bodyHtml}</tbody></table></div></div>\n`;
   });
+  for (const t of tableItems) state.tableData.set(t.key, t);
 
   // Lists
   value = value.replace(/((?:^[ \t]*[-*] .+$(?:\n|$))+)/gm, group => {
@@ -231,7 +292,7 @@ function renderMarkdown(source, messageId = 'msg') {
     const trimmed = part.trim();
     if (!trimmed) return '';
     if (/^@@CODE_\d+@@$/.test(trimmed)) return trimmed;
-    if (/^<(h[1-3]|ul|ol|blockquote|pre|div|table|hr)/.test(trimmed)) return trimmed;
+    if (/^<(h[1-3]|ul|ol|blockquote|pre|div|table|hr|img)/.test(trimmed)) return trimmed;
     return `<p>${trimmed.replace(/\n/g, '<br>')}</p>`;
   }).filter(Boolean).join('\n');
 
@@ -250,10 +311,75 @@ function renderMarkdown(source, messageId = 'msg') {
 }
 
 function providerName(id) {
-  return ({ gemini: 'Gemini', groq: 'Groq', openrouter: 'OpenRouter', cloudflare: 'Workers AI' })[id] || id;
+  if (id === 'custom' && state.byokKeys?.custom?.label) return state.byokKeys.custom.label;
+  return ({ gemini: 'Gemini', groq: 'Groq', openrouter: 'OpenRouter', cloudflare: 'Workers AI', custom: 'Custom API' })[id] || id;
 }
 
-function messageHtml(message, index, total, previousAssistant = null) {
+function parseFallbackInfo(message) {
+  if (message.fallbackInfo && typeof message.fallbackInfo === 'object') return message.fallbackInfo;
+  if (!message.fallback_json) return null;
+  try {
+    const parsed = JSON.parse(message.fallback_json);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function renderFallbackBanner(message) {
+  if (message.role !== 'assistant') return '';
+  const info = parseFallbackInfo(message);
+  if (!info) return '';
+  const attempts = Array.isArray(info.attempts) ? info.attempts : [];
+  const firstFail = attempts[0];
+  const isVisionRoute = Boolean(info.routingNote && !attempts.length);
+  const actualLabel = `${info.actualProviderName || providerName(info.actualProvider || message.provider)} (${info.actualModel || message.model || ''})`;
+  const requestedLabel = `${info.requestedProviderName || providerName(info.requestedProvider)} (${info.requestedModel || ''})`;
+
+  let headline = '';
+  if (firstFail) {
+    headline = `<strong>Fallback used:</strong> ${escapeHtml(firstFail.providerName || providerName(firstFail.provider))} (${escapeHtml(firstFail.model)}) failed — ${escapeHtml(firstFail.reason || 'Error')}. Answered by <strong>${escapeHtml(actualLabel)}</strong>.`;
+  } else if (info.routingNote) {
+    headline = `<strong>${escapeHtml(isVisionRoute ? 'Smart routing:' : 'Switched model:')}</strong> ${escapeHtml(info.routingNote)} Answered by <strong>${escapeHtml(actualLabel)}</strong>.`;
+  } else {
+    headline = `<strong>Switched:</strong> Requested ${escapeHtml(requestedLabel)}, answered by <strong>${escapeHtml(actualLabel)}</strong>.`;
+  }
+
+  const hasKeyIssue = attempts.some(a => [401, 402, 403, 413, 429].includes(Number(a.status)));
+  const attemptsHtml = attempts.length
+    ? `<details class="fallback-attempts"><summary>Why ${attempts.length === 1 ? 'the first model' : `${attempts.length} attempts`} failed</summary>${attempts.map(a => `<div class="fallback-attempt-row">• ${escapeHtml(a.providerName || providerName(a.provider))} / ${escapeHtml(a.model)}${a.keySource === 'byok' ? ' [your key]' : ''}: ${escapeHtml(a.reason || `HTTP ${a.status}`)}</div>`).join('')}</details>`
+    : '';
+
+  return `<div class="fallback-banner${isVisionRoute ? ' is-vision-route' : ''}" role="note">
+    <div class="fallback-banner-head">
+      <div class="fallback-banner-text">${isVisionRoute ? ICONS.image : ICONS.warn}<span>${headline}</span></div>
+      ${hasKeyIssue ? `<div class="fallback-banner-actions"><button type="button" data-open-keys="1">Paste API key</button></div>` : ''}
+    </div>
+    ${attemptsHtml}
+  </div>`;
+}
+
+function renderGeneratedImages(attachments) {
+  const imgs = (attachments || []).filter(a => a?.kind === 'generated_image' && a?.url);
+  if (!imgs.length) return '';
+  return imgs.map(img => {
+    const src = `${img.url}${img.url.includes('?') ? '&' : '?'}inline=1`;
+    return `<div class="generated-image-card">
+      <button type="button" class="generated-image-btn" data-lightbox-src="${escapeHtml(src)}" data-lightbox-alt="${escapeHtml(img.prompt || img.name || 'Generated image')}">
+        <img src="${escapeHtml(src)}" alt="${escapeHtml(img.prompt || img.name || 'Generated image')}" loading="lazy" />
+      </button>
+      <div class="generated-image-foot">
+        <span>Saved in Project Files · ${escapeHtml(img.name || 'image')}</span>
+        <div class="generated-image-actions">
+          <a href="${escapeHtml(img.url)}" download="${escapeHtml(img.name || 'image.png')}">Download</a>
+          ${img.prompt ? `<button type="button" data-copy-text="${escapeHtml(img.prompt)}">Copy prompt</button>` : ''}
+        </div>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function messageHtml(message, index, total, previousAssistant = null, isNew = false) {
   const role = message.role;
   const label = role === 'user' ? 'You' : (message.provider ? providerName(message.provider) : 'AI assistant');
   const visibleContent = role === 'user' ? String(message.content || '').split(/\n\n\[Attached file:/)[0] : (message.content || '');
@@ -265,23 +391,42 @@ function messageHtml(message, index, total, previousAssistant = null) {
   }
   let attachments = [];
   try { attachments = JSON.parse(message.attachments_json || '[]'); } catch { attachments = []; }
-  const filesHtml = attachments.length
-    ? `<div class="message-attachments">${attachments.map(a => `<span class="attachment-chip">${ICONS.file}<span class="chip-name">${escapeHtml(a.name || 'Attachment')}</span></span>`).join('')}</div>`
+  const generatedHtml = role === 'assistant' ? renderGeneratedImages(attachments) : '';
+  const regularAttachments = attachments.filter(a => a?.kind !== 'generated_image');
+  const filesHtml = regularAttachments.length
+    ? `<div class="message-attachments">${regularAttachments.map(a => `<span class="attachment-chip">${ICONS.file}<span class="chip-name">${escapeHtml(a.name || 'Attachment')}</span></span>`).join('')}</div>`
     : '';
   const meta = role === 'assistant' && message.model ? `<small>${escapeHtml(message.model)}</small>` : '';
+  const keyInfo = parseFallbackInfo(message);
+  const keyBadge = role === 'assistant' && (message.keySource === 'byok' || keyInfo?.keySource === 'byok')
+    ? `<span class="key-source-pill">Your key</span>`
+    : '';
   const modelDot = role === 'assistant' ? `<span class="model-dot-inline" aria-hidden="true"></span>` : '';
   const statusLabel = message.syncPending ? 'Partial reply · waiting for save confirmation' : 'Partial reply · interrupted';
   const status = role === 'assistant' && message.status === 'interrupted' ? `<span class="message-status">${statusLabel}</span>` : '';
   const isLastAssistant = role === 'assistant' && index === total - 1 && !state.sending && !message.streaming;
   const isSpeaking = state.speakingMessageId && state.speakingMessageId === message.id;
 
-  const handoffHtml = role === 'assistant' && previousAssistant?.provider && message.provider && (previousAssistant.provider !== message.provider || (previousAssistant.model && message.model && previousAssistant.model !== message.model))
+  const fallbackBanner = renderFallbackBanner(message);
+  const handoffHtml = !fallbackBanner && role === 'assistant' && previousAssistant?.provider && message.provider && (previousAssistant.provider !== message.provider || (previousAssistant.model && message.model && previousAssistant.model !== message.model))
     ? `<div class="handoff-divider" role="note">handed off to ${escapeHtml(providerName(message.provider))}${message.model ? ` · ${escapeHtml(message.model)}` : ''}</div>`
+    : '';
+
+  const errorCardHtml = message.errorCard
+    ? `<div class="error-action-card" role="alert">
+        <span class="error-title">Could not generate reply</span>
+        <span>${escapeHtml(message.errorCard.message)}</span>
+        <div class="error-action-buttons">
+          <button type="button" class="subtle-button" data-retry-prompt="${escapeHtml(message.errorCard.prompt || '')}">Retry</button>
+          <button type="button" class="subtle-button" data-open-keys="1">Paste your own API key</button>
+          <button type="button" class="subtle-button" data-open-model-picker="1">Switch model</button>
+        </div>
+      </div>`
     : '';
 
   const actions = role === 'user'
     ? `<div class="message-actions"><button type="button" data-copy-message="${escapeHtml(message.id || '')}">${ICONS.copy}<span>Copy</span></button></div>`
-    : !message.streaming
+    : !message.streaming && !message.errorCard
       ? `<div class="message-actions">
           <button type="button" data-copy-message="${escapeHtml(message.id || '')}">${ICONS.copy}<span>Copy</span></button>
           <button type="button" class="${isSpeaking ? 'speaking' : ''}" data-read-message="${escapeHtml(message.id || '')}">${ICONS.volume}<span>${isSpeaking ? 'Stop reading' : 'Read aloud'}</span></button>
@@ -290,11 +435,13 @@ function messageHtml(message, index, total, previousAssistant = null) {
       : '';
 
   const avatar = role === 'user' ? 'U' : ICONS.brain;
-  return `${handoffHtml}<article class="message-row ${role}" data-message-id="${escapeHtml(message.id || '')}">
+  return `${handoffHtml}<article class="message-row ${role}${isNew ? ' is-new' : ''}" data-message-id="${escapeHtml(message.id || '')}">
     <div class="message-avatar" aria-hidden="true">${avatar}</div>
     <div class="message-content">
-      <div class="message-meta">${modelDot}${escapeHtml(label)}${meta}${status}</div>
-      <div class="message-bubble">${content}</div>
+      <div class="message-meta">${modelDot}${escapeHtml(label)}${meta}${keyBadge}${status}</div>
+      ${fallbackBanner}
+      ${errorCardHtml || `<div class="message-bubble">${content}</div>`}
+      ${generatedHtml}
       ${filesHtml}
       ${actions}
     </div>
@@ -342,6 +489,7 @@ function renderWelcome() {
 
 function renderMessages() {
   state.codeBlocks.clear();
+  state.tableData.clear();
   const host = $('#messages');
   if (!host) return;
   if (!state.messages.length) {
@@ -352,22 +500,42 @@ function renderMessages() {
   const total = state.messages.length;
   let lastAssistant = null;
   host.innerHTML = state.messages.map((m, i) => {
-    const html = messageHtml(m, i, total, lastAssistant);
+    const html = messageHtml(m, i, total, lastAssistant, false);
     if (m.role === 'assistant') lastAssistant = m;
     return html;
   }).join('');
   updateScrollButton();
 }
 
-function updateStreamingBubble(assistantMessage) {
+function appendSingleMessageRow(message, isNew = true) {
+  const host = $('#messages');
+  if (!host) return;
+  if (host.querySelector('.welcome')) host.innerHTML = '';
+  const idx = state.messages.length - 1;
+  const prevAssistant = [...state.messages.slice(0, idx)].reverse().find(m => m.role === 'assistant') || null;
+  host.insertAdjacentHTML('beforeend', messageHtml(message, idx, state.messages.length, prevAssistant, isNew));
+  updateScrollButton();
+}
+
+function updateStreamingBubble(assistantMessage, prevHtmlCache = null) {
   const row = document.querySelector(`[data-message-id="${CSS.escape(assistantMessage.id)}"]`);
-  if (!row) { renderMessages(); return; }
+  if (!row) { appendSingleMessageRow(assistantMessage, true); return prevHtmlCache; }
   const bubble = row.querySelector('.message-bubble');
   const metaEl = row.querySelector('.message-meta');
   if (metaEl) {
     const label = assistantMessage.provider ? providerName(assistantMessage.provider) : 'AI assistant';
     const meta = assistantMessage.model ? `<small>${escapeHtml(assistantMessage.model)}</small>` : '';
-    metaEl.innerHTML = `<span class="model-dot-inline" aria-hidden="true"></span>${escapeHtml(label)}${meta}`;
+    const keyBadge = assistantMessage.keySource === 'byok' ? `<span class="key-source-pill">Your key</span>` : '';
+    const status = assistantMessage.status === 'interrupted'
+      ? `<span class="message-status">${assistantMessage.syncPending ? 'Partial reply · waiting for save confirmation' : 'Partial reply · interrupted'}</span>`
+      : '';
+    const nextMeta = `<span class="model-dot-inline" aria-hidden="true"></span>${escapeHtml(label)}${meta}${keyBadge}${status}`;
+    if (metaEl.innerHTML !== nextMeta) metaEl.innerHTML = nextMeta;
+  }
+  const existingBanner = row.querySelector('.fallback-banner');
+  const desiredBannerHtml = renderFallbackBanner(assistantMessage);
+  if (desiredBannerHtml && !existingBanner && bubble) {
+    bubble.insertAdjacentHTML('beforebegin', desiredBannerHtml);
   }
   if (bubble) {
     const visibleContent = assistantMessage.content || '';
@@ -377,8 +545,26 @@ function updateStreamingBubble(assistantMessage) {
         ? `${content}<span class="streaming-cursor" aria-label="Generating"></span>`
         : '<div class="typing-indicator" aria-label="Thinking"><i></i><i></i><i></i></div>';
     }
+    if (prevHtmlCache !== null && prevHtmlCache === content) return prevHtmlCache;
+    // Preserve horizontal scroll inside code blocks & tables while streaming so mobile never flickers.
+    const savedScrolls = [...bubble.querySelectorAll('pre, .md-table-wrap')].map(el => el.scrollLeft);
     bubble.innerHTML = content;
+    const nextScrollers = bubble.querySelectorAll('pre, .md-table-wrap');
+    nextScrollers.forEach((el, i) => {
+      if (savedScrolls[i]) el.scrollLeft = savedScrolls[i];
+    });
+    return content;
   }
+  return prevHtmlCache;
+}
+
+function finalizeStreamingRow(assistantMessage) {
+  const row = document.querySelector(`[data-message-id="${CSS.escape(assistantMessage.id)}"]`);
+  if (!row) { renderMessages(); return; }
+  const idx = state.messages.indexOf(assistantMessage);
+  const prevAssistant = idx > 0 ? [...state.messages.slice(0, idx)].reverse().find(m => m.role === 'assistant') : null;
+  row.outerHTML = messageHtml(assistantMessage, idx >= 0 ? idx : state.messages.length - 1, state.messages.length, prevAssistant, false);
+  updateScrollButton();
 }
 
 // ============================================================================
@@ -418,6 +604,89 @@ function renderChats() {
   }).join('') || `<div class="empty-note">${q ? 'No matching chats.' : 'Your conversations will appear here.'}</div>`;
 }
 
+function modelTags(model) {
+  const caps = model?.capabilities || {};
+  const tags = [];
+  if (caps.imageGen || model?.kind === 'image') tags.push('Image Gen');
+  else if (caps.vision) tags.push('Vision');
+  if (caps.reasoning) tags.push('Reasoning');
+  return tags;
+}
+
+function renderModelCapSummary() {
+  const host = $('#model-cap-summary');
+  if (!host) return;
+  const model = currentModel();
+  const caps = model?.capabilities || {};
+  const badges = [];
+  if (caps.imageGen || model?.kind === 'image') badges.push('<span class="cap-badge image">Creates images</span>');
+  if (caps.vision) badges.push('<span class="cap-badge vision">Reads images</span>');
+  if (caps.reasoning) badges.push('<span class="cap-badge reasoning">Reasoning</span>');
+  if (!caps.vision && !caps.imageGen && model?.id) badges.push('<span class="cap-badge">Text only (auto-routes images)</span>');
+  if (model?.maxTokens) badges.push(`<span class="cap-badge">max ${model.maxTokens} tok</span>`);
+  host.innerHTML = badges.join('');
+}
+
+function updateVisionRouteHint() {
+  const host = $('#vision-route-hint');
+  if (!host) return;
+  const hasImage = state.attached.some(a => a.dataUrl && /^image\/(png|jpeg|jpg|webp|gif)$/i.test(String(a.type || '')));
+  if (!hasImage) {
+    host.classList.add('hidden');
+    host.textContent = '';
+    return;
+  }
+  const model = currentModel();
+  const canRead = Boolean(model?.capabilities?.vision);
+  host.classList.remove('hidden');
+  host.classList.toggle('warn', !canRead);
+  host.textContent = canRead
+    ? `✓ ${model.name || model.id} supports reading your attached image.`
+    : `${model.name || model.id} is text-only — AITHERIX will automatically route this message to a vision-capable model (e.g. Gemini Flash, Llama 4 Scout, or Llama 3.2 Vision).`;
+}
+
+function setImageMode(enabled) {
+  state.imageMode = Boolean(enabled);
+  const btn = $('#image-mode-btn');
+  const composer = $('#composer-form');
+  const input = $('#prompt-input');
+  btn?.classList.toggle('is-active', state.imageMode);
+  btn?.setAttribute('aria-pressed', String(state.imageMode));
+  composer?.classList.toggle('image-mode-active', state.imageMode);
+  if (input) {
+    input.placeholder = state.imageMode
+      ? 'Describe the image to create… (e.g. a red sports car at sunset)'
+      : 'Message your AI…  (Enter to send, Shift+Enter for new line)';
+  }
+}
+
+function getFilteredModels() {
+  if (state.capFilter === 'vision') return state.models.filter(m => m.capabilities?.vision);
+  if (state.capFilter === 'image') return state.models.filter(m => m.capabilities?.imageGen || m.kind === 'image');
+  return state.models;
+}
+
+function renderModelSelectOptions() {
+  const select = $('#model-select');
+  if (!select) return;
+  const filtered = getFilteredModels();
+  const list = filtered.length ? filtered : state.models;
+  if (filtered.length && !filtered.some(m => m.id === state.selectedModel)) {
+    state.selectedModel = filtered[0].id;
+  }
+  select.innerHTML = list.map(model => {
+    const tags = modelTags(model);
+    const suffix = tags.length ? ` [${tags.join(' · ')}]` : '';
+    return `<option value="${escapeHtml(model.id)}">${escapeHtml((model.name || model.id) + suffix)}</option>`;
+  }).join('');
+  select.value = state.selectedModel;
+  if (!filtered.length && state.capFilter !== 'all') {
+    toast(`No ${state.capFilter === 'vision' ? 'vision' : 'image-generation'} models listed for ${providerName(state.selectedProvider)}. Auto-routing will pick one for you.`, 'ok');
+  }
+  renderModelCapSummary();
+  updateVisionRouteHint();
+}
+
 function updateModelPickerLabel() {
   const label = $('#model-picker-label');
   const dot = $('#model-picker-dot');
@@ -425,7 +694,7 @@ function updateModelPickerLabel() {
   if (label) {
     const modelObj = state.models.find(m => m.id === state.selectedModel);
     const rawName = modelObj?.name || state.selectedModel || 'Select model';
-    const shortName = rawName.length > 26 ? `${rawName.slice(0, 24)}…` : rawName;
+    const shortName = rawName.length > 24 ? `${rawName.slice(0, 22)}…` : rawName;
     const effortLabels = { minimal: 'Min', low: 'Low', medium: 'Med', high: 'High', xhigh: 'XHigh', max: 'Max' };
     const effortTag = state.effort && state.effort !== 'auto' && effortLabels[state.effort]
       ? ` · ${effortLabels[state.effort]}`
@@ -466,9 +735,10 @@ function renderProviderSelect() {
   if (!state.providers.find(p => p.id === state.selectedProvider && p.configured) && configured.length) {
     state.selectedProvider = configured[0].id;
   }
-  select.innerHTML = state.providers.map(provider =>
-    `<option value="${escapeHtml(provider.id)}" ${provider.id === state.selectedProvider ? 'selected' : ''} ${!provider.configured ? 'disabled' : ''}>${escapeHtml(provider.name)}${provider.configured ? '' : ' · Not connected'}</option>`
-  ).join('');
+  select.innerHTML = state.providers.map(provider => {
+    const tag = provider.byokPreferred ? ' · Your key' : (provider.byokConfigured && !provider.serverConfigured ? ' · Your key' : (provider.configured ? '' : ' · Not connected'));
+    return `<option value="${escapeHtml(provider.id)}" ${provider.id === state.selectedProvider ? 'selected' : ''} ${!provider.configured ? 'disabled' : ''}>${escapeHtml(provider.name + tag)}</option>`;
+  }).join('');
   const statusEl = $('#provider-status');
   if (statusEl) {
     statusEl.className = `provider-status ${configured.length ? 'ready' : 'warning'}`;
@@ -521,8 +791,7 @@ async function loadModels(provider, preserve = false, preferredModel = '') {
     state.selectedModel = state.models[0].id;
   }
 
-  select.innerHTML = state.models.map(model => `<option value="${escapeHtml(model.id)}">${escapeHtml(model.name || model.id)}</option>`).join('');
-  select.value = state.selectedModel;
+  renderModelSelectOptions();
   renderEfforts();
   updateModelPickerLabel();
   saveModelPrefs();
@@ -738,13 +1007,24 @@ function restoreComposerText(text) {
   }
 }
 
-async function sendMessage(text, { fromComposer = false } = {}) {
+async function sendMessage(text, { fromComposer = false, forceImage = false, skipUserPersistUi = false } = {}) {
   if (state.sending || !text.trim() || !state.activeProject) return;
-  if (!state.providers.some(p => p.id === state.selectedProvider && p.configured)) {
-    toast(`Connect ${providerName(state.selectedProvider)} by adding its API key in Cloudflare Secrets.`, 'error');
+  const useImage = Boolean(forceImage || state.imageMode);
+  const byokPayload = getByokPayload();
+  const hasAnyProvider = state.providers.some(p => p.configured) || Object.keys(byokPayload).length > 0;
+  if (!hasAnyProvider) {
+    toast('Connect a provider or paste your own API key in Settings.', 'error');
+    showSettings('keys');
     return;
   }
-  if (!state.selectedModel) {
+  if (!state.providers.some(p => p.id === state.selectedProvider && p.configured)) {
+    const firstReady = state.providers.find(p => p.configured);
+    if (firstReady) {
+      state.selectedProvider = firstReady.id;
+      await loadModels(firstReady.id);
+    }
+  }
+  if (!useImage && !state.selectedModel) {
     toast('Select a model before sending a message.', 'error');
     return;
   }
@@ -760,7 +1040,7 @@ async function sendMessage(text, { fromComposer = false } = {}) {
   state.sending = true;
   state.autoScroll = true;
   state.abortController = new AbortController();
-  setSaveStatus('working', 'Generating…');
+  setSaveStatus('working', useImage ? 'Creating image…' : 'Generating…');
   const sendBtn = $('#send-button');
   sendBtn.classList.add('stop-mode');
   sendBtn.type = 'button';
@@ -770,12 +1050,16 @@ async function sendMessage(text, { fromComposer = false } = {}) {
 
   const sentAttachments = [...state.attached];
   const pendingId = 'pending-' + Date.now();
-  state.messages.push({
+  const userMessage = {
     id: pendingId,
     role: 'user',
     content: text,
     attachments_json: JSON.stringify(sentAttachments.map(a => ({ name: a.name, type: a.type }))),
-  });
+  };
+  if (!skipUserPersistUi) {
+    state.messages.push(userMessage);
+    appendSingleMessageRow(userMessage, true);
+  }
   const assistantId = `${pendingId}-assistant`;
   const assistantMessage = {
     id: assistantId,
@@ -784,9 +1068,12 @@ async function sendMessage(text, { fromComposer = false } = {}) {
     provider: state.selectedProvider,
     model: state.selectedModel,
     streaming: true,
+    fallbackInfo: null,
+    keySource: null,
+    attachments_json: '[]',
   };
   state.messages.push(assistantMessage);
-  renderMessages();
+  appendSingleMessageRow(assistantMessage, true);
   scrollToBottom(true);
 
   let meta = null;
@@ -796,6 +1083,7 @@ async function sendMessage(text, { fromComposer = false } = {}) {
   let carry = 0;
   let lastTick = 0;
   let lastRender = 0;
+  let lastHtmlCache = '';
   let drainRafId = null;
   let drainDone = false;
   let resolveDrain = null;
@@ -821,8 +1109,8 @@ async function sendMessage(text, { fromComposer = false } = {}) {
 
     const backlog = fullText.length - displayedLen;
     if (backlog > 0) {
-      // Pace output smoothly so long replies stay easy to read instead of dumping all at once.
-      const charsPerSec = Math.min(130, Math.max(70, 55 + backlog * 0.04));
+      // Pace output smoothly and throttle DOM updates (~85ms) to prevent mobile screen flicker.
+      const charsPerSec = Math.min(260, Math.max(95, 75 + backlog * 0.12));
       carry += charsPerSec * dt;
       const step = Math.floor(carry);
       if (step > 0) {
@@ -834,9 +1122,9 @@ async function sendMessage(text, { fromComposer = false } = {}) {
         }
         displayedLen = nextLen;
         assistantMessage.content = fullText.slice(0, displayedLen);
-        if (now - lastRender >= 33 || displayedLen === fullText.length) {
+        if (now - lastRender >= 85 || displayedLen === fullText.length) {
           lastRender = now;
-          updateStreamingBubble(assistantMessage);
+          lastHtmlCache = updateStreamingBubble(assistantMessage, lastHtmlCache) ?? lastHtmlCache;
           scrollToBottom(false);
         }
       }
@@ -891,11 +1179,13 @@ async function sendMessage(text, { fromComposer = false } = {}) {
   };
 
   try {
+    const reqHeaders = { 'content-type': 'application/json', 'accept': 'text/event-stream' };
+    if (Object.keys(byokPayload).length) reqHeaders['x-aitherix-byok'] = JSON.stringify(byokPayload);
     const response = await fetch('/api/chat/stream', {
       method: 'POST',
       credentials: 'same-origin',
       signal: state.abortController.signal,
-      headers: { 'content-type': 'application/json', 'accept': 'text/event-stream' },
+      headers: reqHeaders,
       body: JSON.stringify({
         projectId: state.activeProject.id,
         conversationId: state.activeConversation?.id || null,
@@ -908,6 +1198,8 @@ async function sendMessage(text, { fromComposer = false } = {}) {
         model: state.selectedModel,
         effort: state.effort,
         autoFallback: state.autoFallback,
+        forceImage: useImage,
+        byokKeys: byokPayload,
       }),
     });
     if (!response.ok) {
@@ -943,13 +1235,21 @@ async function sendMessage(text, { fromComposer = false } = {}) {
         };
         assistantMessage.provider = event.actualProvider;
         assistantMessage.model = event.actualModel;
+        assistantMessage.keySource = event.keySource || null;
+        assistantMessage.fallbackInfo = event.fallbackInfo || null;
+        if (event.generatedImage) {
+          assistantMessage.attachments_json = JSON.stringify([event.generatedImage]);
+        }
         state.activeConversation = { ...(state.activeConversation || {}), id: event.conversationId };
-        updateStreamingBubble(assistantMessage);
+        lastHtmlCache = updateStreamingBubble(assistantMessage, lastHtmlCache) ?? lastHtmlCache;
       } else if (event.type === 'delta') {
         fullText += event.text || '';
         ensureDrain();
       } else if (event.type === 'done') {
         streamDone = true;
+        if (event.generatedImage) {
+          assistantMessage.attachments_json = JSON.stringify([event.generatedImage]);
+        }
       } else if (event.type === 'error') {
         throw new Error(event.error || 'The response stream failed.');
       }
@@ -972,18 +1272,32 @@ async function sendMessage(text, { fromComposer = false } = {}) {
 
     await finishDrain();
     assistantMessage.streaming = false;
-    updateStreamingBubble(assistantMessage);
+    assistantMessage.content = fullText;
+    // Update the finished row in place (assign real server IDs) to avoid wiping the chat & flickering!
+    const oldAssistantDomId = assistantMessage.id;
+    const realAssistantId = turnTracking.assistantMessageId || meta.assistantMessageId;
+    if (realAssistantId) {
+      const domRow = document.querySelector(`[data-message-id="${CSS.escape(oldAssistantDomId)}"]`);
+      if (domRow) domRow.setAttribute('data-message-id', realAssistantId);
+      assistantMessage.id = realAssistantId;
+    }
+    if (turnTracking.userMessageId || meta.userMessageId) {
+      const realUserId = turnTracking.userMessageId || meta.userMessageId;
+      const userDom = document.querySelector(`[data-message-id="${CSS.escape(pendingId)}"]`);
+      if (userDom) userDom.setAttribute('data-message-id', realUserId);
+      userMessage.id = realUserId;
+    }
+    finalizeStreamingRow(assistantMessage);
     scrollToBottom(false);
 
     state.attached = [];
     renderAttachmentPreview();
+    if (useImage && state.imageMode) setImageMode(false);
+    if (meta.generatedImage) loadFiles().catch(() => {});
     await loadProjectConversationsOnly();
-    await loadConversationMessages();
     setSaveStatus('saved');
     if (drainStoppedByUser) {
       toast('Display finished early. Full reply saved.');
-    } else if (meta.fallbackUsed) {
-      toast(`Fallback used: ${meta.actualProviderName} · ${meta.actualModel}. Your selected model stays active.`);
     }
   } catch (error) {
     stopDrain();
@@ -1022,23 +1336,20 @@ async function sendMessage(text, { fromComposer = false } = {}) {
         setSaveStatus('saved');
         toast('Generation stopped before a reply started.');
       }
+    } else if (fullText.trim()) {
+      // Keep partial text visible if stream broke after tokens arrived.
+      assistantMessage.streaming = false;
+      assistantMessage.status = 'interrupted';
+      assistantMessage.content = fullText;
+      finalizeStreamingRow(assistantMessage);
+      setSaveStatus('saved');
+      toast(`Stream interrupted: ${error.message}`, 'error');
     } else {
-      state.messages = state.messages.filter(message => message.id !== assistantId);
+      assistantMessage.streaming = false;
+      assistantMessage.errorCard = { message: error.message, prompt: text };
       setSaveStatus('error', 'Error');
       setTimeout(() => { if (!state.sending && !state.fileDirty && !state.memoryDirty) setSaveStatus('saved'); }, 4000);
-      let userMessageSaved = false;
-      try {
-        if (meta?.conversationId) {
-          state.activeConversation = { ...(state.activeConversation || {}), id: meta.conversationId };
-          await loadConversationMessages();
-          userMessageSaved = Boolean(turnTracking.userMessageId) && state.messages.some(m => m.id === turnTracking.userMessageId);
-        }
-      } catch { /* preserve original error */ }
-      if (!userMessageSaved) {
-        state.messages = state.messages.filter(message => message.id !== pendingId);
-        restoreComposerText(text);
-      }
-      renderMessages();
+      finalizeStreamingRow(assistantMessage);
       toast(error.message, 'error');
     }
   } finally {
@@ -1050,6 +1361,11 @@ async function sendMessage(text, { fromComposer = false } = {}) {
     sendBtn.title = 'Send message';
     sendBtn.setAttribute('aria-label', 'Send message');
     sendBtn.innerHTML = ICONS.send;
+    // Ensure regenerate button appears on the latest assistant message cleanly
+    if (!state.messages.some(m => m.streaming)) {
+      const last = state.messages[state.messages.length - 1];
+      if (last?.role === 'assistant' && !last.errorCard) finalizeStreamingRow(last);
+    }
   }
 }
 
@@ -1096,6 +1412,42 @@ function fileDataUrl(file) {
     reader.onerror = () => reject(reader.error);
     reader.readAsDataURL(file);
   });
+}
+
+// Downscale large images before sending to vision models so mobile uploads are fast
+// and avoid 413 Request Too Large errors on Groq/OpenRouter free tiers.
+async function compressImageForChat(file, maxEdge = 1280, quality = 0.82) {
+  const type = String(file.type || '').toLowerCase();
+  if (!/^image\/(png|jpeg|jpg|webp)$/i.test(type) || file.size < 180 * 1024) {
+    return fileDataUrl(file);
+  }
+  try {
+    const bitmapUrl = URL.createObjectURL(file);
+    try {
+      const img = await new Promise((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = reject;
+        el.src = bitmapUrl;
+      });
+      const longest = Math.max(img.naturalWidth || img.width, img.naturalHeight || img.height);
+      const scale = longest > maxEdge ? maxEdge / longest : 1;
+      const w = Math.max(1, Math.round((img.naturalWidth || img.width) * scale));
+      const h = Math.max(1, Math.round((img.naturalHeight || img.height) * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0, w, h);
+      const compressed = canvas.toDataURL('image/jpeg', quality);
+      if (compressed && compressed.length < file.size * 1.35) return compressed;
+      return fileDataUrl(file);
+    } finally {
+      URL.revokeObjectURL(bitmapUrl);
+    }
+  } catch {
+    return fileDataUrl(file);
+  }
 }
 
 function uploadWithProgress(path, formData, onProgress) {
@@ -1203,10 +1555,11 @@ async function uploadFiles(fileList, forChat = false) {
 
       const entry = uploaded.file;
       let dataUrl = '';
-      if (file.type.startsWith('image/')) dataUrl = await fileDataUrl(file);
+      if (file.type.startsWith('image/')) dataUrl = await compressImageForChat(file);
       if (forChat) {
+        const mime = String(file.type || '').toLowerCase() === 'image/jpg' ? 'image/jpeg' : file.type;
         state.attached.push({
-          id: entry.id, name: file.name, type: file.type, size: file.size,
+          id: entry.id, name: file.name, type: mime, size: file.size,
           extractedText: extractedText.slice(0, 45000), dataUrl,
         });
       }
@@ -1246,6 +1599,7 @@ function renderAttachmentPreview() {
     return `<span class="attachment-chip">${thumb}<span class="chip-name">${escapeHtml(file.name)}</span><button type="button" data-remove-attachment="${index}" aria-label="Remove ${escapeHtml(file.name)}">×</button></span>`;
   }).join('');
   host.innerHTML = uploadingHtml + attachedHtml;
+  updateVisionRouteHint();
 }
 
 function renderFileList() {
@@ -1779,52 +2133,250 @@ function showEditProjectModal(projectId) {
   );
 }
 
-async function showSettings() {
-  await refreshHealth();
+async function showSettings(initialTab = 'keys') {
+  try { await refreshHealth(); } catch { /* render offline view */ }
   const isLight = (document.documentElement.getAttribute('data-theme') || 'dark') === 'light';
-  const rows = state.providers.map(provider =>
-    `<div class="settings-row">
-      <div><strong>${escapeHtml(provider.name)}</strong><small>${provider.id === 'cloudflare' ? 'Workers AI binding in wrangler.jsonc' : `Set ${provider.id.toUpperCase()}_API_KEY as a Worker secret`}</small></div>
-      <span class="status-pill ${provider.configured ? 'ready' : ''}">${provider.configured ? 'Connected' : 'Not connected'}</span>
-    </div>`
-  ).join('');
+  const apiProviders = [
+    { id: 'groq', name: 'Groq', hint: 'console.groq.com/keys · fast LLMs & Llama 4 Vision' },
+    { id: 'gemini', name: 'Google Gemini', hint: 'aistudio.google.com/apikey · chat, vision & image gen' },
+    { id: 'openrouter', name: 'OpenRouter', hint: 'openrouter.ai/keys · free & multi-model router' },
+  ];
+
+  const renderByokCards = () => {
+    const cards = apiProviders.map(p => {
+      const server = state.providers.find(sp => sp.id === p.id);
+      const entry = state.byokKeys[p.id] || {};
+      const hasUserKey = Boolean(entry.key?.trim());
+      const badge = hasUserKey
+        ? (entry.prefer ? 'Your key active' : (server?.serverConfigured ? 'Fallback key ready' : 'Your key active'))
+        : (server?.serverConfigured ? 'Server key ready' : 'Not connected');
+      const badgeReady = hasUserKey || Boolean(server?.serverConfigured);
+      return `<div class="byok-card" data-byok-card="${p.id}">
+        <div class="byok-card-head">
+          <div><strong>${escapeHtml(p.name)}</strong><small>${escapeHtml(p.hint)}</small></div>
+          <span class="status-pill ${badgeReady ? 'ready' : ''}" data-byok-status="${p.id}">${escapeHtml(badge)}</span>
+        </div>
+        <div class="byok-input-row">
+          <input type="password" autocomplete="off" spellcheck="false" data-byok-input="${p.id}" placeholder="Paste your ${escapeHtml(p.name)} API key…" value="${escapeHtml(entry.key || '')}" />
+          <button type="button" class="mini-icon-button" data-byok-eye="${p.id}" title="Show or hide key" aria-label="Show or hide key">${ICONS.eye}</button>
+        </div>
+        <div class="byok-controls">
+          <select data-byok-mode="${p.id}" aria-label="Key priority">
+            <option value="fallback" ${!entry.prefer ? 'selected' : ''}>Use as fallback (after limit)</option>
+            <option value="prefer" ${entry.prefer ? 'selected' : ''}>Use my key first</option>
+          </select>
+          <div class="byok-btn-group">
+            <button type="button" class="subtle-button" data-byok-test="${p.id}">Test</button>
+            <button type="button" class="subtle-button" data-byok-save="${p.id}">Save</button>
+            ${hasUserKey ? `<button type="button" class="subtle-button danger-text" data-byok-clear="${p.id}">Clear</button>` : ''}
+          </div>
+        </div>
+        <div class="byok-test-result" data-byok-result="${p.id}"></div>
+      </div>`;
+    }).join('');
+
+    const cfServer = state.providers.find(sp => sp.id === 'cloudflare');
+    const custom = state.byokKeys.custom || {};
+    const customCard = `<div class="byok-card" data-byok-card="custom">
+      <div class="byok-card-head">
+        <div><strong>Custom OpenAI-Compatible API</strong><small>DeepSeek, Cerebras, Together, Fireworks, Mistral, OpenAI…</small></div>
+        <span class="status-pill ${custom.key && custom.baseUrl && custom.model ? 'ready' : ''}" data-byok-status="custom">${custom.key && custom.baseUrl && custom.model ? 'Active' : 'Optional'}</span>
+      </div>
+      <div class="byok-custom-grid">
+        <input type="text" data-custom-field="label" placeholder="Label (e.g. DeepSeek)" value="${escapeHtml(custom.label || '')}" />
+        <input type="text" data-custom-field="model" placeholder="Model ID (e.g. deepseek-chat)" value="${escapeHtml(custom.model || '')}" />
+      </div>
+      <div class="byok-input-row" style="margin-bottom:7px">
+        <input type="url" data-custom-field="baseUrl" placeholder="Base URL (https://api.deepseek.com/v1)" value="${escapeHtml(custom.baseUrl || '')}" />
+      </div>
+      <div class="byok-input-row">
+        <input type="password" autocomplete="off" spellcheck="false" data-custom-field="key" placeholder="Paste API key…" value="${escapeHtml(custom.key || '')}" />
+        <button type="button" class="mini-icon-button" data-byok-eye="custom" title="Show or hide key" aria-label="Show or hide key">${ICONS.eye}</button>
+      </div>
+      <div class="byok-controls">
+        <label class="toggle-label" style="font-size:11.5px"><input type="checkbox" data-custom-field="vision" ${custom.vision ? 'checked' : ''}><span class="toggle"></span><span>Supports images</span></label>
+        <div class="byok-btn-group">
+          <button type="button" class="subtle-button" data-byok-test="custom">Test</button>
+          <button type="button" class="subtle-button" data-byok-save="custom">Save</button>
+          ${custom.key ? `<button type="button" class="subtle-button danger-text" data-byok-clear="custom">Clear</button>` : ''}
+        </div>
+      </div>
+      <div class="byok-test-result" data-byok-result="custom"></div>
+    </div>`;
+
+    const cfRow = `<div class="settings-row">
+      <div><strong>Cloudflare Workers AI</strong><small>Chat, Llama 3.2 Vision &amp; free FLUX.1 image generation</small></div>
+      <div class="byok-btn-group" style="align-items:center">
+        <span class="status-pill ${cfServer?.serverConfigured ? 'ready' : ''}">${cfServer?.serverConfigured ? 'Connected' : 'Not bound'}</span>
+        ${cfServer?.serverConfigured ? `<button type="button" class="subtle-button" data-byok-test="cloudflare" style="min-height:28px;padding:0 9px;font-size:11px">Test</button>` : ''}
+      </div>
+    </div>
+    <div class="byok-test-result" data-byok-result="cloudflare"></div>`;
+
+    return `${cards}${customCard}${cfRow}
+      <p class="tiny muted" style="line-height:1.5;margin:10px 0 0">Your pasted keys are stored <strong>only in this browser's localStorage</strong>, never saved in the database, and sent directly over HTTPS when used.</p>`;
+  };
 
   const content = `<div>
-    <p class="settings-section-label">PROVIDER CONNECTIONS</p>
-    ${rows}
-    <p class="tiny muted" style="line-height:1.55;margin:10px 0 4px">API keys are configured as Cloudflare Worker secrets (or in local .dev.vars). They are never stored in the browser.</p>
-
-    <p class="settings-section-label">PREFERENCES</p>
-    <div class="settings-row">
-      <div><strong>Appearance</strong><small>Switch between dark and light themes.</small></div>
-      <button type="button" class="subtle-button" id="settings-theme-btn">${isLight ? `${ICONS.moon} Dark mode` : `${ICONS.sun} Light mode`}</button>
+    <div class="settings-tabs" role="tablist">
+      <button type="button" class="settings-tab ${initialTab === 'keys' ? 'active' : ''}" data-settings-tab="keys" role="tab">Providers &amp; API Keys</button>
+      <button type="button" class="settings-tab ${initialTab === 'prefs' ? 'active' : ''}" data-settings-tab="prefs" role="tab">Preferences</button>
     </div>
-    <div class="settings-row">
-      <div><strong>Automatic fallback</strong><small>Try another provider on rate limits or temporary errors.</small></div>
-      <label class="toggle-label"><input type="checkbox" id="settings-fallback-toggle" ${state.autoFallback ? 'checked' : ''}><span class="toggle"></span></label>
-    </div>
-    <div class="settings-row">
-      <div><strong>Upload limit</strong><small>Files stored in Workers KV (max 20 versions per file).</small></div>
-      <span class="status-pill ready">8 MB</span>
-    </div>
-
-    <p class="settings-section-label">KEYBOARD SHORTCUTS</p>
-    <div class="shortcuts-list">
-      <div class="shortcut-item"><span>Send message</span><kbd>Enter</kbd></div>
-      <div class="shortcut-item"><span>New line</span><kbd>Shift+Enter</kbd></div>
-      <div class="shortcut-item"><span>Save file / memory</span><kbd>Ctrl+S</kbd></div>
-      <div class="shortcut-item"><span>Search chats</span><kbd>Ctrl+K</kbd></div>
-      <div class="shortcut-item"><span>New chat</span><kbd>Alt+N</kbd></div>
-      <div class="shortcut-item"><span>Close modal / menu</span><kbd>Esc</kbd></div>
+    <div id="settings-pane-keys" class="${initialTab === 'keys' ? '' : 'hidden'}">${renderByokCards()}</div>
+    <div id="settings-pane-prefs" class="${initialTab === 'prefs' ? '' : 'hidden'}">
+      <div class="settings-row">
+        <div><strong>Appearance</strong><small>Switch between dark and light themes.</small></div>
+        <button type="button" class="subtle-button" id="settings-theme-btn">${isLight ? `${ICONS.moon} Dark mode` : `${ICONS.sun} Light mode`}</button>
+      </div>
+      <div class="settings-row">
+        <div><strong>Automatic fallback</strong><small>Try another model/key on 429, 413 (too large), or service errors.</small></div>
+        <label class="toggle-label"><input type="checkbox" id="settings-fallback-toggle" ${state.autoFallback ? 'checked' : ''}><span class="toggle"></span></label>
+      </div>
+      <div class="settings-row">
+        <div><strong>Upload limit</strong><small>Files &amp; generated images stored in Workers KV (max 20 versions).</small></div>
+        <span class="status-pill ready">8 MB</span>
+      </div>
+      <p class="settings-section-label">KEYBOARD SHORTCUTS</p>
+      <div class="shortcuts-list">
+        <div class="shortcut-item"><span>Send message</span><kbd>Enter</kbd></div>
+        <div class="shortcut-item"><span>New line</span><kbd>Shift+Enter</kbd></div>
+        <div class="shortcut-item"><span>Save file / memory</span><kbd>Ctrl+S</kbd></div>
+        <div class="shortcut-item"><span>Search chats</span><kbd>Ctrl+K</kbd></div>
+        <div class="shortcut-item"><span>New chat</span><kbd>Alt+N</kbd></div>
+        <div class="shortcut-item"><span>Close modal / menu</span><kbd>Esc</kbd></div>
+      </div>
     </div>
   </div>`;
 
-  showModal('AITHERIX settings', 'Providers, preferences and keyboard shortcuts.', content, 'Done', async close => close(), {
+  showModal('AITHERIX settings', 'Paste your own API keys, test connections, and customize preferences.', content, 'Done', async close => close(), {
     hideCancel: true,
     leftAction: state.authRequired ? {
       label: 'Sign out',
       onClick: async close => { close(); await logout(); },
     } : null,
+  });
+
+  const modal = $('#modal-card');
+  // Tab switching
+  modal.querySelectorAll('[data-settings-tab]').forEach(tab => {
+    tab.addEventListener('click', () => {
+      const target = tab.dataset.settingsTab;
+      modal.querySelectorAll('[data-settings-tab]').forEach(t => t.classList.toggle('active', t.dataset.settingsTab === target));
+      $('#settings-pane-keys')?.classList.toggle('hidden', target !== 'keys');
+      $('#settings-pane-prefs')?.classList.toggle('hidden', target !== 'prefs');
+    });
+  });
+
+  // Eye toggles
+  modal.querySelectorAll('[data-byok-eye]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const p = btn.dataset.byokEye;
+      const inp = p === 'custom' ? modal.querySelector('[data-custom-field="key"]') : modal.querySelector(`[data-byok-input="${p}"]`);
+      if (!inp) return;
+      const show = inp.type === 'password';
+      inp.type = show ? 'text' : 'password';
+      btn.innerHTML = show ? ICONS.eyeOff : ICONS.eye;
+    });
+  });
+
+  const readProviderDraft = p => {
+    if (p === 'custom') {
+      return {
+        label: modal.querySelector('[data-custom-field="label"]')?.value.trim() || 'Custom API',
+        model: modal.querySelector('[data-custom-field="model"]')?.value.trim() || '',
+        baseUrl: modal.querySelector('[data-custom-field="baseUrl"]')?.value.trim() || '',
+        key: modal.querySelector('[data-custom-field="key"]')?.value.trim() || '',
+        vision: Boolean(modal.querySelector('[data-custom-field="vision"]')?.checked),
+        prefer: true,
+      };
+    }
+    return {
+      key: modal.querySelector(`[data-byok-input="${p}"]`)?.value.trim() || '',
+      prefer: modal.querySelector(`[data-byok-mode="${p}"]`)?.value === 'prefer',
+    };
+  };
+
+  // Save key
+  modal.querySelectorAll('[data-byok-save]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const p = btn.dataset.byokSave;
+      const draft = readProviderDraft(p);
+      if (p === 'custom') {
+        if (!draft.key || !draft.baseUrl || !draft.model) {
+          toast('Fill in Base URL, Model ID, and API key for your custom provider.', 'error');
+          return;
+        }
+        if (!/^https:\/\//i.test(draft.baseUrl)) {
+          toast('Custom API Base URL must start with https://', 'error');
+          return;
+        }
+        state.byokKeys.custom = draft;
+      } else {
+        if (!draft.key) { toast('Paste an API key first, or click Clear.', 'error'); return; }
+        state.byokKeys[p] = draft;
+      }
+      saveByokKeys(state.byokKeys);
+      await refreshHealth();
+      await loadModels(state.selectedProvider, true);
+      const pill = modal.querySelector(`[data-byok-status="${p}"]`);
+      if (pill) {
+        pill.className = 'status-pill ready';
+        pill.textContent = p === 'custom' ? 'Active' : (draft.prefer ? 'Your key active' : 'Fallback key ready');
+      }
+      toast(`${providerName(p)} key saved in this browser.`);
+    });
+  });
+
+  // Clear key
+  modal.querySelectorAll('[data-byok-clear]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const p = btn.dataset.byokClear;
+      delete state.byokKeys[p];
+      saveByokKeys(state.byokKeys);
+      await refreshHealth();
+      toast(`${providerName(p)} key removed from this browser.`);
+      showSettings('keys');
+    });
+  });
+
+  // Test connection
+  modal.querySelectorAll('[data-byok-test]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const p = btn.dataset.byokTest;
+      const resEl = modal.querySelector(`[data-byok-result="${p}"]`);
+      const tempByok = { ...getByokPayload() };
+      if (p !== 'cloudflare') {
+        const draft = readProviderDraft(p);
+        if (p === 'custom') {
+          if (draft.key && draft.baseUrl && draft.model) tempByok.custom = draft;
+        } else if (draft.key) {
+          tempByok[p] = { key: draft.key, prefer: true };
+        }
+      }
+      if (resEl) { resEl.className = 'byok-test-result'; resEl.textContent = 'Testing connection…'; }
+      setLoading(btn, true, 'Testing…');
+      try {
+        const result = await api('/api/providers/test', {
+          method: 'POST',
+          body: JSON.stringify({ provider: p, byokKeys: tempByok }),
+        });
+        if (result.ok) {
+          if (resEl) {
+            resEl.className = 'byok-test-result ok';
+            resEl.textContent = `✓ Working · ${result.model} responded in ${result.latencyMs}ms${result.keySource === 'byok' ? ' (your key)' : ''}`;
+          }
+        } else {
+          if (resEl) {
+            resEl.className = 'byok-test-result err';
+            resEl.textContent = `✗ Failed · ${result.error || 'Unknown error'}`;
+          }
+        }
+      } catch (err) {
+        if (resEl) { resEl.className = 'byok-test-result err'; resEl.textContent = `✗ ${err.message}`; }
+      } finally {
+        setLoading(btn, false);
+      }
+    });
   });
 
   $('#settings-theme-btn')?.addEventListener('click', () => {
@@ -2075,6 +2627,8 @@ $('#provider-select').addEventListener('change', async event => {
 $('#model-select').addEventListener('change', event => {
   state.selectedModel = event.target.value;
   renderEfforts();
+  renderModelCapSummary();
+  updateVisionRouteHint();
   updateModelPickerLabel();
   saveModelPrefs();
   if (!state.messages.length) renderMessages();
@@ -2091,12 +2645,37 @@ $('#auto-fallback').addEventListener('change', event => {
 $('#refresh-models').addEventListener('click', () => {
   loadModels(state.selectedProvider, true).then(() => toast('Model list refreshed.'));
 });
+$('#open-keys-from-popover')?.addEventListener('click', () => {
+  closeModelPopover();
+  showSettings('keys').catch(err => toast(err.message, 'error'));
+});
+$('#image-mode-btn')?.addEventListener('click', () => {
+  setImageMode(!state.imageMode);
+  if (state.imageMode) $('#prompt-input')?.focus();
+});
+$$('.cap-tab').forEach(tab => {
+  tab.addEventListener('click', () => {
+    state.capFilter = tab.dataset.capFilter || 'all';
+    $$('.cap-tab').forEach(t => {
+      const active = t.dataset.capFilter === state.capFilter;
+      t.classList.toggle('active', active);
+      t.setAttribute('aria-selected', String(active));
+    });
+    renderModelSelectOptions();
+    renderEfforts();
+    updateModelPickerLabel();
+  });
+});
+$('#lightbox-close')?.addEventListener('click', () => $('#image-lightbox')?.classList.add('hidden'));
+$('#image-lightbox')?.addEventListener('click', e => {
+  if (e.target === $('#image-lightbox')) $('#image-lightbox').classList.add('hidden');
+});
 $('#model-picker-btn')?.addEventListener('click', event => {
   event.stopPropagation();
   toggleModelPopover();
 });
 $('#close-model-popover')?.addEventListener('click', closeModelPopover);
-$('#provider-status')?.addEventListener('click', () => showSettings().catch(err => toast(err.message, 'error')));
+$('#provider-status')?.addEventListener('click', () => showSettings('keys').catch(err => toast(err.message, 'error')));
 
 $('#send-button').addEventListener('click', event => {
   if (state.sending && state.abortController) {
@@ -2109,7 +2688,12 @@ $('#chat-scroll')?.addEventListener('scroll', () => {
   const panel = $('#chat-scroll');
   state.autoScroll = isNearBottom(panel);
   updateScrollButton();
-});
+}, { passive: true });
+$('#chat-scroll')?.addEventListener('touchstart', () => {
+  // Let users scroll up freely during mobile streaming without fighting them.
+  const panel = $('#chat-scroll');
+  if (panel && !isNearBottom(panel, 70)) state.autoScroll = false;
+}, { passive: true });
 $('#scroll-bottom-btn')?.addEventListener('click', () => {
   state.autoScroll = true;
   scrollToBottom(true);
@@ -2261,6 +2845,7 @@ $('#modal-backdrop')?.addEventListener('click', event => {
 // Global keyboard shortcuts
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape') {
+    if (!$('#image-lightbox')?.classList.contains('hidden')) { $('#image-lightbox').classList.add('hidden'); return; }
     if (!$('#modal-backdrop').classList.contains('hidden')) { modalCloseFn?.(); return; }
     if (!$('#model-popover')?.classList.contains('hidden')) { closeModelPopover(); return; }
     if (!$('#version-list').classList.contains('hidden')) { $('#version-list').classList.add('hidden'); return; }
@@ -2450,15 +3035,96 @@ document.addEventListener('click', async event => {
     }
     return;
   }
+  const openKeysBtn = event.target.closest('[data-open-keys]');
+  if (openKeysBtn) {
+    showSettings('keys').catch(err => toast(err.message, 'error'));
+    return;
+  }
+  const openModelPickerBtn = event.target.closest('[data-open-model-picker]');
+  if (openModelPickerBtn) {
+    openModelPopover();
+    return;
+  }
+  const retryPromptBtn = event.target.closest('[data-retry-prompt]');
+  if (retryPromptBtn && !state.sending) {
+    const prompt = retryPromptBtn.dataset.retryPrompt || '';
+    const errRow = retryPromptBtn.closest('[data-message-id]');
+    const errId = errRow?.dataset?.messageId;
+    const errIdx = state.messages.findIndex(m => m.id === errId);
+    const prevUser = errIdx > 0 && state.messages[errIdx - 1]?.role === 'user' ? state.messages[errIdx - 1] : null;
+    if (errId) state.messages = state.messages.filter(m => m.id !== errId);
+    if (prevUser?.id?.startsWith('pending-')) state.messages = state.messages.filter(m => m.id !== prevUser.id);
+    renderMessages();
+    if (prompt) sendMessage(prompt);
+    return;
+  }
+  const lightboxBtn = event.target.closest('[data-lightbox-src]');
+  if (lightboxBtn) {
+    const lb = $('#image-lightbox');
+    const img = $('#lightbox-img');
+    if (lb && img) {
+      img.src = lightboxBtn.dataset.lightboxSrc;
+      img.alt = lightboxBtn.dataset.lightboxAlt || 'Generated image';
+      lb.classList.remove('hidden');
+    }
+    return;
+  }
+  const copyTextBtn = event.target.closest('[data-copy-text]');
+  if (copyTextBtn) {
+    await copyToClipboard(copyTextBtn.dataset.copyText || '');
+    toast('Prompt copied to clipboard.');
+    return;
+  }
+  const tableToggleBtn = event.target.closest('[data-table-toggle]');
+  if (tableToggleBtn) {
+    const block = tableToggleBtn.closest('.md-table-block');
+    if (block) {
+      const isMobile = window.innerWidth <= 760;
+      if (isMobile) {
+        const forced = block.classList.toggle('force-table');
+        tableToggleBtn.textContent = forced ? 'Card view' : 'Table view';
+      } else {
+        const cardMode = block.classList.toggle('card-mode');
+        tableToggleBtn.textContent = cardMode ? 'Table view' : 'Card view';
+      }
+    }
+    return;
+  }
+  const tableCsvBtn = event.target.closest('[data-table-csv]');
+  if (tableCsvBtn) {
+    const table = state.tableData.get(tableCsvBtn.dataset.tableCsv);
+    if (table) {
+      const esc = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const csv = [table.headers.map(esc).join(','), ...table.rows.map(r => r.map(esc).join(','))].join('\n');
+      await copyToClipboard(csv);
+      tableCsvBtn.textContent = 'Copied!';
+      setTimeout(() => { tableCsvBtn.textContent = 'Copy CSV'; }, 1600);
+    }
+    return;
+  }
   const readMessage = event.target.closest('[data-read-message]');
   if (readMessage) { toggleReadAloud(readMessage.dataset.readMessage); return; }
   const regen = event.target.closest('[data-regenerate-message]');
   if (regen && !state.sending) {
-    const idx = state.messages.findIndex(m => m.id === regen.dataset.regenerateMessage);
+    const targetId = regen.dataset.regenerateMessage;
+    const idx = state.messages.findIndex(m => m.id === targetId);
     const prevUser = [...state.messages.slice(0, idx)].reverse().find(m => m.role === 'user');
     if (prevUser) {
       const prompt = String(prevUser.content || '').split(/\n\n\[Attached file:/)[0].trim();
-      if (prompt) sendMessage(prompt);
+      if (prompt) {
+        // Delete previous assistant + user turn in D1 so Regenerate replaces cleanly without duplicates.
+        if (state.activeConversation?.id) {
+          if (targetId && !targetId.startsWith('pending-')) {
+            try { await api(`/api/conversations/${state.activeConversation.id}/messages/${targetId}`, { method: 'DELETE' }); } catch { /* ignore */ }
+          }
+          if (prevUser.id && !prevUser.id.startsWith('pending-')) {
+            try { await api(`/api/conversations/${state.activeConversation.id}/messages/${prevUser.id}`, { method: 'DELETE' }); } catch { /* ignore */ }
+          }
+        }
+        state.messages = state.messages.filter(m => m.id !== targetId && m.id !== prevUser.id);
+        renderMessages();
+        sendMessage(prompt);
+      }
     }
   }
 });

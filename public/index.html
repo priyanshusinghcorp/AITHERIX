@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />
   <meta name="theme-color" content="#101114" id="theme-color-meta" />
   <meta name="description" content="AITHERIX — every AI model, one conversation. A private multi-model AI workspace with persistent projects, files, coding tools and automatic handoff." />
   <title>AITHERIX — every AI model, one conversation</title>
@@ -158,11 +158,17 @@
         </div>
 
         <div class="composer-zone">
+          <div id="vision-route-hint" class="vision-route-hint hidden" role="status" aria-live="polite"></div>
           <div id="attachment-preview" class="attachment-preview"></div>
           <div id="model-popover" class="model-popover hidden" role="dialog" aria-label="Model settings">
             <div class="model-popover-head">
-              <strong class="popover-title-with-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="15" height="15" aria-hidden="true"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/><path d="M17.599 6.5a3 3 0 0 0 .399-1.375"/><path d="M6.003 5.125A3 3 0 0 0 6.401 6.5"/><path d="M3.477 10.896a4 4 0 0 1 .585-.396"/><path d="M19.938 10.5a4 4 0 0 1 .585.396"/><path d="M6 18a4 4 0 0 1-1.967-.516"/><path d="M19.967 17.484A4 4 0 0 1 18 18"/></svg><span>Model &amp; reasoning</span></strong>
+              <strong class="popover-title-with-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="15" height="15" aria-hidden="true"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/><path d="M17.599 6.5a3 3 0 0 0 .399-1.375"/><path d="M6.003 5.125A3 3 0 0 0 6.401 6.5"/><path d="M3.477 10.896a4 4 0 0 1 .585-.396"/><path d="M19.938 10.5a4 4 0 0 1 .585.396"/><path d="M6 18a4 4 0 0 1-1.967-.516"/><path d="M19.967 17.484A4 4 0 0 1 18 18"/></svg><span>Model &amp; capabilities</span></strong>
               <button type="button" class="mini-icon-button" id="close-model-popover" aria-label="Close model picker">×</button>
+            </div>
+            <div class="capability-filter" role="tablist" aria-label="Filter models by capability">
+              <button type="button" class="cap-tab active" data-cap-filter="all" role="tab" aria-selected="true">All</button>
+              <button type="button" class="cap-tab" data-cap-filter="vision" role="tab" aria-selected="false">Read images</button>
+              <button type="button" class="cap-tab" data-cap-filter="image" role="tab" aria-selected="false">Create images</button>
             </div>
             <div class="model-popover-body">
               <div class="select-wrap">
@@ -173,21 +179,25 @@
                 <label for="model-select">MODEL</label>
                 <select id="model-select"></select>
               </div>
+              <div id="model-cap-summary" class="model-cap-summary"></div>
               <div class="select-wrap" id="effort-wrap">
                 <label for="effort-select">THINKING EFFORT</label>
                 <select id="effort-select"></select>
               </div>
             </div>
             <div class="model-popover-foot">
-              <label class="toggle-label" title="Try another configured provider after a rate-limit or temporary service error">
+              <label class="toggle-label" title="Try another configured provider after a rate-limit, request-too-large (413), or service error">
                 <input type="checkbox" id="auto-fallback" checked>
                 <span class="toggle"></span>
                 <span>Auto fallback</span>
               </label>
-              <button class="subtle-button" id="refresh-models" type="button" title="Refresh available models">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
-                <span>Refresh</span>
-              </button>
+              <div class="popover-foot-actions">
+                <button class="subtle-button" id="open-keys-from-popover" type="button" title="Paste your own API key">Keys</button>
+                <button class="subtle-button" id="refresh-models" type="button" title="Refresh available models">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+                  <span>Refresh</span>
+                </button>
+              </div>
             </div>
           </div>
 
@@ -195,11 +205,15 @@
             <textarea id="prompt-input" rows="1" placeholder="Message your AI…  (Enter to send, Shift+Enter for new line)" aria-label="Message"></textarea>
             <div class="composer-bottom">
               <div class="composer-tools">
-                <label class="tool-button attach-button" for="file-input" id="attach-button" title="Attach files">
+                <label class="tool-button attach-button" for="file-input" id="attach-button" title="Attach files or images">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
                   <span class="tool-label" id="attach-label">Attach</span>
                 </label>
                 <input id="file-input" type="file" multiple hidden accept=".txt,.md,.markdown,.json,.csv,.tsv,.html,.htm,.css,.js,.jsx,.ts,.tsx,.mjs,.py,.java,.c,.cpp,.h,.cs,.go,.rs,.php,.rb,.sh,.sql,.yaml,.yml,.toml,.xml,.svg,.env,.log,.pdf,.docx,.png,.jpg,.jpeg,.webp,.gif" />
+                <button type="button" class="tool-button image-mode-btn" id="image-mode-btn" title="Generate an image directly" aria-pressed="false">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+                  <span class="tool-label">Image</span>
+                </button>
                 <button type="button" class="model-picker-btn" id="model-picker-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="model-popover" title="Choose AI provider, model, and thinking effort">
                   <span class="model-summary-dot" id="model-picker-dot"></span>
                   <span class="model-picker-text" id="model-picker-label">Select model</span>
@@ -217,7 +231,7 @@
               </div>
             </div>
           </form>
-          <div class="composer-footnote">AITHERIX can auto-handoff on rate limits. Review code before running it.</div>
+          <div class="composer-footnote">AITHERIX can auto-handoff on limits or large requests (413). Attach an image to read, or use Image mode to create.</div>
         </div>
       </section>
 
@@ -361,6 +375,10 @@
 
   <div id="modal-backdrop" class="modal-backdrop hidden" role="presentation">
     <div id="modal-card" class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title"></div>
+  </div>
+  <div id="image-lightbox" class="image-lightbox hidden" role="dialog" aria-modal="true" aria-label="Image preview">
+    <button type="button" class="lightbox-close" id="lightbox-close" aria-label="Close image preview">×</button>
+    <img id="lightbox-img" alt="Generated preview" />
   </div>
   <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="false"></div>
   <script type="module" src="/app.js"></script>

@@ -8,7 +8,7 @@ const [html, css, app, worker] = await Promise.all([
   readFile(new URL('../worker/index.js', import.meta.url), 'utf8')
 ]);
 
-assert.match(html, /name="viewport" content="width=device-width, initial-scale=1\.0"/);
+assert.match(html, /name="viewport" content="width=device-width, initial-scale=1\.0(, interactive-widget=resizes-content)?"/);
 assert.match(html, /id="open-sidebar"[^>]*aria-controls="sidebar"[^>]*aria-expanded="false"/);
 assert.match(css, /min-width:\s*320px/);
 assert.match(css, /@media\s*\(max-width:\s*1050px\)/);
@@ -33,5 +33,11 @@ assert.match(css, /\.toggle-label input:focus-visible \+ \.toggle/);
 assert.match(css, /:root\[data-theme="light"\] \.composer/);
 assert.match(css, /:root\[data-theme="light"\] \.message-bubble/);
 assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
+assert.match(css, /\.md-table-block:not\(\.force-table\)/, 'Mobile card-table layout must exist for readability.');
+assert.match(css, /\.fallback-banner/, 'Fallback banner styling must exist.');
+assert.match(app, /data-byok-save/, 'BYOK API key paste UI must exist.');
+assert.match(app, /data-label=/, 'Markdown table cells must include data-label for mobile card layout.');
+assert.match(worker, /getMaxTokens\(/, 'Per-model max_tokens adjustment must exist.');
+assert.match(worker, /handleChatRequest\(/, 'chat and streamChat must share one unified handler.');
 
-console.log('Layout and stop-flow checks passed: responsive breakpoints, safe areas, mobile navigation and confirmed save polling.');
+console.log('Layout and stop-flow checks passed: responsive breakpoints, safe areas, mobile navigation, card tables, fallback banners, BYOK keys, and confirmed save polling.');
