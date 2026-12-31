@@ -777,11 +777,23 @@ function positionModelPopover() {
   const popover = $('#model-popover');
   if (!popover || popover.classList.contains('hidden')) return;
   if (window.innerWidth <= 760) {
-    // Mobile uses a fixed sheet so the list stays tall even with drafts or attachments.
-    popover.style.maxHeight = '';
-    popover.style.height = '';
+    // Keep the mobile sheet strictly between the topbar and footer (and above the soft keyboard).
+    const topbarBottom = $('.topbar')?.getBoundingClientRect().bottom || 54;
+    const footerTop = $('.app-footer')?.getBoundingClientRect().top || window.innerHeight;
+    const vv = window.visualViewport;
+    const vvBottom = vv ? vv.offsetTop + vv.height : window.innerHeight;
+    const safeBottom = Math.min(footerTop, vvBottom);
+    const gap = 8;
+    const top = Math.max(8, Math.ceil(topbarBottom + gap));
+    const maxH = Math.max(200, Math.floor(safeBottom - top - gap));
+    popover.style.top = `${top}px`;
+    popover.style.bottom = 'auto';
+    popover.style.maxHeight = `${maxH}px`;
+    popover.style.height = 'auto';
     return;
   }
+  popover.style.top = '';
+  popover.style.bottom = '';
   const topbarBottom = $('.topbar')?.getBoundingClientRect().bottom || 56;
   const zoneTop = $('.composer-zone')?.getBoundingClientRect().top;
   const composerTop = $('#composer-form')?.getBoundingClientRect().top || window.innerHeight - 110;
@@ -3866,6 +3878,7 @@ window.addEventListener('resize', () => {
   if (window.innerWidth > 760 && $('#sidebar').classList.contains('open')) closeMobileSidebar();
   positionModelPopover();
 });
+window.visualViewport?.addEventListener('resize', positionModelPopover);
 
 // Delegated click handler
 document.addEventListener('click', async event => {
