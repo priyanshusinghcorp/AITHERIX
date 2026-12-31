@@ -1,8 +1,5 @@
 import { PROVIDER_LABELS, PROVIDER_BASE_URLS } from './utils.js';
 
-// Verified free-tier model defaults (updated for late 2026 deprecations).
-// Deprecated Groq models (llama-3.1-8b-instant, llama-3.3-70b-versatile, llama-4-scout)
-// and Cloudflare SDXL have been removed.
 export const DEFAULT_MODELS = {
   groq: [
     { id: 'openai/gpt-oss-120b', name: 'GPT-OSS 120B', efforts: ['low', 'medium', 'high'], defaultEffort: 'medium', capabilities: { vision: false, imageGen: false, reasoning: true, code: true }, kind: 'chat', maxTokens: 3072, tier: 'free' },
