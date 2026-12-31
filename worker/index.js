@@ -20,7 +20,7 @@ const MAX_FILE_VERSIONS = 20;
 const MAX_PROJECT_CHECKPOINTS = 20;
 const KV_MAX_FILE_BYTES = 24 * 1024 * 1024;
 const DEFAULT_DAILY_SERVER_CHAT_LIMIT = 15;
-const GUEST_MSG_COOKIE = 'aitherix_guest_msgs';
+const GUEST_MSG_COOKIE = 'aitherix_guest_msgs_v2';
 const GUEST_MAX_MESSAGES = 3;
 const dbHasFallbackColumn = new WeakMap();
 
@@ -1515,76 +1515,84 @@ async function handleGuestChatRequest(request, env, { stream = false } = {}) {
   }
 
   // Streaming SSE response for guest chat.
+  // Pick a working upstream provider BEFORE setting the guest-count cookie so failed attempts don't burn free messages.
+  let activeCandidate = null;
+  let activePrepared = null;
+  let lastInitError = null;
+  for (const candidate of candidates) {
+    try {
+      const prepared = await executeProviderCall(env, candidate, effort, systemPrompt, history, [], {
+        stream: true,
+        signal: request.signal,
+      });
+      activeCandidate = candidate;
+      activePrepared = prepared;
+      break;
+    } catch (err) {
+      lastInitError = err;
+    }
+  }
+  if (!activeCandidate || !activePrepared) {
+    return json({ error: summarizeProviderError(lastInitError || new Error('No AI provider could answer right now.')) }, 502);
+  }
+
   const encoder = new TextEncoder();
   const sseStream = new ReadableStream({
     async start(controller) {
       const send = (event, data) => {
         try { controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)); } catch { /* closed */ }
       };
-      let succeeded = false;
-      let lastError = null;
-      for (const candidate of candidates) {
-        try {
-          const prepared = await executeProviderCall(env, candidate, effort, systemPrompt, history, [], {
-            stream: true,
-            signal: request.signal,
-          });
-          send('meta', {
-            provider: candidate.provider,
-            providerName: providerLabelFor(candidate.provider, byokKeys, []),
-            model: candidate.model,
-            guestCount: nextCount,
-          });
-          let streamedReply = '';
-          if (prepared.kind === 'single') {
-            streamedReply = String(prepared.reply || '');
-            if (streamedReply) send('token', { delta: streamedReply });
-          } else if (prepared.response?.body) {
-            const reader = prepared.response.body.getReader();
-            const decoder = new TextDecoder();
-            let buffer = '';
-            const consumeLine = line => {
-              if (!line.startsWith('data:')) return;
-              const raw = line.slice(5).trim();
-              if (!raw || raw === '[DONE]') return;
-              let payload;
-              try { payload = JSON.parse(raw); } catch { return; }
-              if (payload.error) throw new ProviderError(payload.error.message || 'The provider stream failed.', 502, 'stream_error');
-              const delta = extractStreamDelta(candidate.provider, payload);
-              if (delta) {
-                streamedReply += delta;
-                send('token', { delta });
-              }
-            };
-            while (true) {
-              const { value, done } = await reader.read();
-              if (done) break;
-              buffer += decoder.decode(value, { stream: true });
-              const lines = buffer.split(/\r?\n/);
-              buffer = lines.pop() || '';
-              for (const line of lines) consumeLine(line);
+      try {
+        send('meta', {
+          provider: activeCandidate.provider,
+          providerName: providerLabelFor(activeCandidate.provider, byokKeys, []),
+          model: activeCandidate.model,
+          guestCount: nextCount,
+        });
+        let streamedReply = '';
+        if (activePrepared.kind === 'single') {
+          streamedReply = String(activePrepared.reply || '');
+          if (streamedReply) send('token', { delta: streamedReply });
+        } else if (activePrepared.response?.body) {
+          const reader = activePrepared.response.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+          const consumeLine = line => {
+            if (!line.startsWith('data:')) return;
+            const raw = line.slice(5).trim();
+            if (!raw || raw === '[DONE]') return;
+            let payload;
+            try { payload = JSON.parse(raw); } catch { return; }
+            if (payload.error) throw new ProviderError(payload.error.message || 'The provider stream failed.', 502, 'stream_error');
+            const delta = extractStreamDelta(activeCandidate.provider, payload);
+            if (delta) {
+              streamedReply += delta;
+              send('token', { delta });
             }
-            buffer += decoder.decode();
-            if (buffer.trim()) consumeLine(buffer.trim());
+          };
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split(/\r?\n/);
+            buffer = lines.pop() || '';
+            for (const line of lines) consumeLine(line);
           }
-          if (!streamedReply.trim()) {
-            throw new ProviderError(`${providerLabelFor(candidate.provider, byokKeys, [])} returned an empty response.`, 502, 'empty_response');
-          }
-          send('done', {
-            reply: streamedReply,
-            provider: candidate.provider,
-            providerName: providerLabelFor(candidate.provider, byokKeys, []),
-            model: candidate.model,
-            guestCount: nextCount,
-          });
-          succeeded = true;
-          break;
-        } catch (err) {
-          lastError = err;
+          buffer += decoder.decode();
+          if (buffer.trim()) consumeLine(buffer.trim());
         }
-      }
-      if (!succeeded) {
-        send('error', { error: summarizeProviderError(lastError || new Error('No AI provider could answer right now.')) });
+        if (!streamedReply.trim()) {
+          throw new ProviderError(`${providerLabelFor(activeCandidate.provider, byokKeys, [])} returned an empty response.`, 502, 'empty_response');
+        }
+        send('done', {
+          reply: streamedReply,
+          provider: activeCandidate.provider,
+          providerName: providerLabelFor(activeCandidate.provider, byokKeys, []),
+          model: activeCandidate.model,
+          guestCount: nextCount,
+        });
+      } catch (err) {
+        send('error', { error: summarizeProviderError(err || new Error('No AI provider could answer right now.')) });
       }
       try { controller.close(); } catch { /* closed */ }
     },

@@ -31,7 +31,7 @@ const ICONS = {
 
 const BYOK_STORAGE_KEY = 'aitherix-byok-keys';
 const TTS_STORAGE_KEY = 'aitherix-tts-prefs';
-const GUEST_COUNT_KEY = 'aitherix-guest-count';
+const GUEST_COUNT_KEY = 'aitherix-guest-count-v2';
 const GUEST_MAX_MESSAGES = 3;
 const GENERAL_PROJECT_DESC = '__general__';
 
@@ -1501,15 +1501,13 @@ async function sendGuestMessage(text, { fromComposer = false } = {}) {
       const errData = await response.json().catch(() => ({}));
       throw new Error(errData.error || `Request failed (${response.status})`);
     }
-    const headerCount = Number.parseInt(response.headers.get('x-guest-count') || '', 10);
-    if (Number.isFinite(headerCount)) setGuestCount(headerCount);
-
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
     let currentEvent = '';
     let fullText = '';
     let streamErrored = false;
+    let finalGuestCount = null;
     const consumeLine = rawLine => {
       const line = rawLine.trimEnd();
       if (line.startsWith('event:')) {
@@ -1520,7 +1518,6 @@ async function sendGuestMessage(text, { fromComposer = false } = {}) {
         if (currentEvent === 'meta') {
           if (payload.provider) assistantMessage.provider = payload.provider;
           if (payload.model) assistantMessage.model = payload.model;
-          if (Number.isFinite(payload.guestCount)) setGuestCount(payload.guestCount);
         } else if (currentEvent === 'token') {
           fullText += payload.delta || '';
           assistantMessage.content = fullText;
@@ -1530,7 +1527,7 @@ async function sendGuestMessage(text, { fromComposer = false } = {}) {
           if (payload.reply) fullText = payload.reply;
           assistantMessage.content = fullText;
           assistantMessage.streaming = false;
-          if (Number.isFinite(payload.guestCount)) setGuestCount(payload.guestCount);
+          if (Number.isFinite(payload.guestCount)) finalGuestCount = payload.guestCount;
           updateGuestStreamBubble();
         } else if (currentEvent === 'error') {
           streamErrored = true;
@@ -1551,6 +1548,7 @@ async function sendGuestMessage(text, { fromComposer = false } = {}) {
     if (!fullText.trim() && !streamErrored) {
       throw new Error('No response was returned. Please try another model.');
     }
+    if (Number.isFinite(finalGuestCount)) setGuestCount(finalGuestCount);
     assistantMessage.streaming = false;
     assistantMessage.content = fullText;
     renderMessages();
