@@ -3434,41 +3434,43 @@ function setAuthMode(mode) {
   backLink?.classList.toggle('hidden', !['login', 'signup', 'forgot', 'reset', 'legacy'].includes(mode));
   if (backLink) backLink.textContent = mode === 'login' || mode === 'signup' ? 'Use a different email' : 'Back to log in';
 
+  const setSubmitLabel = text => { if (submitLbl) submitLbl.textContent = text; };
+
   if (mode === 'email') {
     heading.textContent = 'Log in or sign up';
     sub.textContent = "You'll get smarter responses and can upload files, images, and more.";
-    submitLbl.textContent = 'Continue';
+    setSubmitLabel('Continue');
     renderTurnstileWidget('login');
   } else if (mode === 'login') {
     heading.textContent = 'Welcome back';
     sub.textContent = 'Enter your password to log in.';
     pwLabel.textContent = 'Password';
-    submitLbl.textContent = 'Log in';
+    setSubmitLabel('Log in');
     renderTurnstileWidget('login');
     setTimeout(() => $('#login-password')?.focus(), 40);
   } else if (mode === 'signup') {
     heading.textContent = 'Create your account';
     sub.textContent = 'Add your name and a password to finish signing up.';
     pwLabel.textContent = 'Password (min 8 chars)';
-    submitLbl.textContent = 'Create account';
+    setSubmitLabel('Create account');
     renderTurnstileWidget('signup');
     setTimeout(() => $('#login-name')?.focus(), 40);
   } else if (mode === 'forgot') {
     heading.textContent = 'Reset your password';
     sub.textContent = 'Enter your account email to receive a 6-digit reset OTP.';
-    submitLbl.textContent = 'Send reset code';
+    setSubmitLabel('Send reset code');
     renderTurnstileWidget('reset');
   } else if (mode === 'reset') {
     heading.textContent = 'Set a new password';
     sub.textContent = 'Enter the 6-digit OTP sent to your email.';
     pwLabel.textContent = 'New password';
-    submitLbl.textContent = 'Update password';
+    setSubmitLabel('Update password');
     renderTurnstileWidget('reset');
   } else if (mode === 'legacy') {
     heading.textContent = 'Workspace password';
     sub.textContent = 'Sign in with the configured owner password.';
     pwLabel.textContent = 'Workspace password';
-    submitLbl.textContent = 'Unlock workspace';
+    setSubmitLabel('Unlock workspace');
     renderTurnstileWidget('login');
   }
 }
@@ -4097,6 +4099,7 @@ async function init() {
 
       if (state.authMode === 'email') {
         const res = await api('/api/auth/check-email', { method: 'POST', body: JSON.stringify({ email }) });
+        setLoading(submitBtn, false);
         setAuthMode(res.exists ? 'login' : 'signup');
         return;
       } else if (state.authMode === 'legacy') {
@@ -4110,6 +4113,7 @@ async function init() {
         state.user = res.user || null;
       } else if (state.authMode === 'forgot') {
         await api('/api/auth/password/forgot', { method: 'POST', body: JSON.stringify({ email, turnstileToken }) });
+        setLoading(submitBtn, false);
         setAuthMode('reset');
         infoEl.textContent = 'If an account exists, a reset OTP has been sent.';
         infoEl.classList.remove('hidden');
