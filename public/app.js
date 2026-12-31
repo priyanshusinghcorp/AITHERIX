@@ -87,7 +87,7 @@ const state = {
   memoryDirty: false, attached: [], checkpoints: [], sending: false, abortController: null,
   chatSearch: '', codeBlocks: new Map(), tableData: new Map(), autoScroll: true, speakingMessageId: null,
   activeRecognition: null, activePreviewUrl: null, uploading: [],
-  capFilter: 'all', imageMode: false, byokKeys: loadByokKeys(),
+  capFilter: 'all', byokKeys: loadByokKeys(),
   vaultKeys: [], customModels: [],
   authMode: 'login', turnstileWidgetId: null, turnstileToken: '',
 };
@@ -700,22 +700,7 @@ function updateVisionRouteHint() {
   host.classList.toggle('warn', !canRead);
   host.textContent = canRead
     ? `✓ ${model.name || model.id} supports reading your attached image.`
-    : `${model.name || model.id} is text-only — AITHERIX will automatically route this message to a vision-capable model (e.g. Gemini Flash, Llama 4 Scout, or Llama 3.2 Vision).`;
-}
-
-function setImageMode(enabled) {
-  state.imageMode = Boolean(enabled);
-  const btn = $('#image-mode-btn');
-  const composer = $('#composer-form');
-  const input = $('#prompt-input');
-  btn?.classList.toggle('is-active', state.imageMode);
-  btn?.setAttribute('aria-pressed', String(state.imageMode));
-  composer?.classList.toggle('image-mode-active', state.imageMode);
-  if (input) {
-    input.placeholder = state.imageMode
-      ? 'Describe the image to create…'
-      : 'Message your AI…';
-  }
+    : `${model.name || model.id} is text-only — AITHERIX will automatically route this message to a vision-capable model (e.g. Gemini Flash, Qwen 3.8 Vision, or Llama 3.2 Vision).`;
 }
 
 function getFilteredModels() {
@@ -791,10 +776,19 @@ function updateModelPickerLabel() {
 function positionModelPopover() {
   const popover = $('#model-popover');
   if (!popover || popover.classList.contains('hidden')) return;
+  if (window.innerWidth <= 760) {
+    // Mobile uses a fixed sheet so the list stays tall even with drafts or attachments.
+    popover.style.maxHeight = '';
+    popover.style.height = '';
+    return;
+  }
   const topbarBottom = $('.topbar')?.getBoundingClientRect().bottom || 56;
+  const zoneTop = $('.composer-zone')?.getBoundingClientRect().top;
   const composerTop = $('#composer-form')?.getBoundingClientRect().top || window.innerHeight - 110;
-  const available = Math.max(240, Math.floor(composerTop - topbarBottom - 16));
-  popover.style.maxHeight = `${Math.min(available, 540)}px`;
+  const anchorTop = Number.isFinite(zoneTop) && zoneTop < composerTop ? zoneTop : composerTop;
+  const available = Math.max(280, Math.floor(anchorTop - topbarBottom - 10));
+  popover.style.maxHeight = `${Math.min(available, 720)}px`;
+  popover.style.height = '';
 }
 
 function openModelPopover() {
@@ -1173,7 +1167,7 @@ function restoreComposerText(text) {
 
 async function sendMessage(text, { fromComposer = false, forceImage = false, skipUserPersistUi = false } = {}) {
   if (state.sending || !text.trim() || !state.activeProject) return;
-  const useImage = Boolean(forceImage || state.imageMode);
+  const useImage = Boolean(forceImage);
   const byokPayload = getByokPayload();
   const hasAnyProvider = state.providers.some(p => p.configured) || Object.keys(byokPayload).length > 0;
   if (!hasAnyProvider) {
@@ -1459,7 +1453,6 @@ async function sendMessage(text, { fromComposer = false, forceImage = false, ski
 
     state.attached = [];
     renderAttachmentPreview();
-    if (useImage && state.imageMode) setImageMode(false);
     if (meta.generatedImage) loadFiles().catch(() => {});
     await loadProjectConversationsOnly();
     setSaveStatus('saved');
@@ -2307,7 +2300,7 @@ async function showSettings(initialTab = 'keys') {
   const healthPromise = refreshHealth().catch(() => null);
   const isLight = (document.documentElement.getAttribute('data-theme') || 'dark') === 'light';
   const apiProviders = [
-    { id: 'groq', name: 'Groq', hint: 'console.groq.com/keys · fast LLMs & Llama 4 Vision' },
+    { id: 'groq', name: 'Groq', hint: 'console.groq.com/keys · fast LLMs & Qwen 3.8 Vision' },
     { id: 'gemini', name: 'Google Gemini', hint: 'aistudio.google.com/apikey · chat, vision & image gen' },
     { id: 'openrouter', name: 'OpenRouter', hint: 'openrouter.ai/keys · free & multi-model router' },
   ];
@@ -2374,7 +2367,7 @@ async function showSettings(initialTab = 'keys') {
       <div class="byok-test-result" data-byok-result="custom"></div>
     </div>`;
 
-    const cfRow = `<div class="settings-row">
+    const cfRow = `<div class="settings-row" data-byok-card="cloudflare">
       <div><strong>Cloudflare Workers AI</strong><small>Chat, Llama 3.2 Vision &amp; free FLUX.1 image generation</small></div>
       <div class="byok-btn-group" style="align-items:center">
         <span class="status-pill ${cfServer?.serverConfigured ? 'ready' : ''}">${cfServer?.serverConfigured ? 'Connected' : 'Not bound'}</span>
@@ -3454,6 +3447,8 @@ async function init() {
     if (authErr) toast(messages[authErr] || 'Could not complete sign-in. Please try again.', 'error');
     if (linked) toast(`${linked === 'google' ? 'Google' : 'GitHub'} account linked.`);
   }
+  const resetFlag = urlParams.get('reset');
+  const resetEmail = urlParams.get('email');
 
   $('#toggle-password')?.addEventListener('click', () => {
     const inp = $('#login-password');
@@ -3535,6 +3530,11 @@ async function init() {
     $('#logout-button')?.classList.toggle('hidden', !auth.authRequired);
     if (auth.authRequired && !auth.authenticated) {
       showLoginScreen();
+      if (resetFlag === '1') {
+        setAuthMode('reset');
+        if (resetEmail && $('#login-email')) $('#login-email').value = resetEmail;
+        window.history.replaceState({}, '', window.location.pathname);
+      }
       return;
     }
     $('#app').classList.remove('hidden');
@@ -3641,10 +3641,6 @@ $('#refresh-models').addEventListener('click', () => {
 $('#open-keys-from-popover')?.addEventListener('click', () => {
   closeModelPopover();
   showSettings('keys').catch(err => toast(err.message, 'error'));
-});
-$('#image-mode-btn')?.addEventListener('click', () => {
-  setImageMode(!state.imageMode);
-  if (state.imageMode) $('#prompt-input')?.focus();
 });
 $$('.cap-tab').forEach(tab => {
   tab.addEventListener('click', () => {
@@ -4111,7 +4107,7 @@ document.addEventListener('click', async event => {
       'Edit message',
       'Update this message and save it.',
       `<div class="edit-msg-box"><textarea id="edit-msg-textarea">${escapeHtml(currentText)}</textarea></div>`,
-      'Save & resend',
+      'Save changes',
       async close => {
         const nextText = ($('#edit-msg-textarea')?.value || '').trim();
         if (!nextText) { toast('Message cannot be empty.', 'error'); return; }
@@ -4174,8 +4170,6 @@ $('#voice-button').addEventListener('click', () => {
   recognition.interimResults = false;
   state.activeRecognition = recognition;
   $('#voice-button').classList.add('active');
-  const label = $('#voice-label');
-  if (label) label.textContent = 'Listening…';
   recognition.onresult = event => {
     const input = $('#prompt-input');
     input.value += (input.value ? ' ' : '') + event.results[0][0].transcript;
@@ -4188,7 +4182,6 @@ $('#voice-button').addEventListener('click', () => {
   recognition.onend = () => {
     state.activeRecognition = null;
     $('#voice-button').classList.remove('active');
-    if (label) label.textContent = 'Voice';
   };
   recognition.start();
 });

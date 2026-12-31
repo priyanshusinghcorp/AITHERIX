@@ -47,8 +47,12 @@ jobs:
           [ -z "$TURNSTILE_HOSTNAMES" ] || printf 'TURNSTILE_HOSTNAMES=%s\n' "$TURNSTILE_HOSTNAMES" >> .worker-secrets
           [ -z "$BREVO_API_KEY" ] || printf 'BREVO_API_KEY=%s\n' "$BREVO_API_KEY" >> .worker-secrets
           [ -z "$BREVO_FROM_EMAIL" ] || printf 'BREVO_FROM_EMAIL=%s\n' "$BREVO_FROM_EMAIL" >> .worker-secrets
+          [ -z "$BREVO_FROM_NAME" ] || printf 'BREVO_FROM_NAME=%s\n' "$BREVO_FROM_NAME" >> .worker-secrets
           [ -z "$ADMIN_NOTIFICATION_EMAIL" ] || printf 'ADMIN_NOTIFICATION_EMAIL=%s\n' "$ADMIN_NOTIFICATION_EMAIL" >> .worker-secrets
           [ -z "$OWNER_EMAIL" ] || printf 'OWNER_EMAIL=%s\n' "$OWNER_EMAIL" >> .worker-secrets
+          [ -z "$ALLOWED_EMAILS" ] || printf 'ALLOWED_EMAILS=%s\n' "$ALLOWED_EMAILS" >> .worker-secrets
+          [ -z "$PUBLIC_SERVER_KEYS" ] || printf 'PUBLIC_SERVER_KEYS=%s\n' "$PUBLIC_SERVER_KEYS" >> .worker-secrets
+          [ -z "$DAILY_SERVER_CHAT_LIMIT" ] || printf 'DAILY_SERVER_CHAT_LIMIT=%s\n' "$DAILY_SERVER_CHAT_LIMIT" >> .worker-secrets
           npx wrangler deploy --secrets-file .worker-secrets
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -68,5 +72,9 @@ jobs:
           TURNSTILE_HOSTNAMES: ${{ secrets.TURNSTILE_HOSTNAMES }}
           BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
           BREVO_FROM_EMAIL: ${{ secrets.BREVO_FROM_EMAIL }}
+          BREVO_FROM_NAME: ${{ secrets.BREVO_FROM_NAME }}
           ADMIN_NOTIFICATION_EMAIL: ${{ secrets.ADMIN_NOTIFICATION_EMAIL }}
           OWNER_EMAIL: ${{ secrets.OWNER_EMAIL }}
+          ALLOWED_EMAILS: ${{ secrets.ALLOWED_EMAILS }}
+          PUBLIC_SERVER_KEYS: ${{ secrets.PUBLIC_SERVER_KEYS }}
+          DAILY_SERVER_CHAT_LIMIT: ${{ secrets.DAILY_SERVER_CHAT_LIMIT }}

@@ -1451,7 +1451,7 @@ async function routeApi(request, env, ctx = null) {
     }
     const user = session.user;
 
-    // ---- Providers & Models ----
+    // Providers & Models
     if (path === '/api/providers' && method === 'GET') {
       const vaultEntries = await listVaultEntries(env, user.id);
       const allowServer = isOwnerOrAdmin(user) || env.PUBLIC_SERVER_KEYS !== 'false';
@@ -1467,7 +1467,7 @@ async function routeApi(request, env, ctx = null) {
       return json({ models: await getModelsForUser(provider, env, user, { byokKeys: headerByok, vaultEntries, includePaid }) });
     }
 
-    // ---- Encrypted API Key Vault (multiple keys per provider, free or paid) ----
+    // Encrypted API key vault (multiple keys per provider, free or paid)
     if (path === '/api/vault' && method === 'GET') {
       requireDb(env);
       return json({ keys: await listVaultEntries(env, user.id) });
@@ -1554,7 +1554,7 @@ async function routeApi(request, env, ctx = null) {
       return json({ ok: true });
     }
 
-    // ---- Custom Models CRUD (add / modify / delete free & paid models) ----
+    // Custom models CRUD
     if (path === '/api/custom-models' && method === 'GET') {
       requireDb(env);
       const rows = await getCustomModelsForUser(env, user.id);
@@ -1617,7 +1617,7 @@ async function routeApi(request, env, ctx = null) {
       return json({ ok: true });
     }
 
-    // ---- Model Overrides (hide/rename/re-tier built-in free models) ----
+    // Model overrides (hide/rename/re-tier built-in free models)
     if (path === '/api/model-overrides' && method === 'POST') {
       requireDb(env);
       const body = await readJson(request);
@@ -1639,7 +1639,7 @@ async function routeApi(request, env, ctx = null) {
       return json({ ok: true });
     }
 
-    // ---- User Profile, Settings, Usage, Export, Delete ----
+    // User profile, settings, usage, export, delete
     if (path === '/api/user/settings' && method === 'GET') {
       return json({ settings: await getUserSettings(env, user.id) });
     }
@@ -1683,16 +1683,24 @@ async function routeApi(request, env, ctx = null) {
     if (path === '/api/usage' && method === 'GET') {
       requireDb(env);
       const limit = getDailyServerLimit(env, user);
+      const hasMulti = await hasMultiUserSchema(env);
+      if (!hasMulti) {
+        return json({
+          todayServerRequests: 0,
+          todayOwnRequests: 0,
+          dailyServerLimit: Number.isFinite(limit) ? limit : null,
+          hasOwnKeys: Object.keys(headerByok).length > 0,
+          unlimitedWithOwnKeys: true,
+          totalRequests: 0,
+          breakdown: [],
+        });
+      }
       const todayServer = await countTodayServerRequests(env, user.id);
       const dayStart = new Date();
       dayStart.setUTCHours(0, 0, 0, 0);
       const [vaultCountRow, todayOwnRow, byProvider, total] = await Promise.all([
-        (await hasMultiUserSchema(env))
-          ? env.DB.prepare('SELECT COUNT(*) AS count FROM api_key_vault WHERE user_id = ? AND enabled = 1').bind(user.id).first()
-          : Promise.resolve({ count: 0 }),
-        (await hasMultiUserSchema(env))
-          ? env.DB.prepare("SELECT COUNT(*) AS count FROM usage_events WHERE user_id = ? AND key_source = 'byok' AND status = 'ok' AND created_at >= ?").bind(user.id, dayStart.toISOString()).first()
-          : Promise.resolve({ count: 0 }),
+        env.DB.prepare('SELECT COUNT(*) AS count FROM api_key_vault WHERE user_id = ? AND enabled = 1').bind(user.id).first(),
+        env.DB.prepare("SELECT COUNT(*) AS count FROM usage_events WHERE user_id = ? AND key_source = 'byok' AND status = 'ok' AND created_at >= ?").bind(user.id, dayStart.toISOString()).first(),
         env.DB.prepare(
           'SELECT provider, model, key_source, COUNT(*) AS count FROM usage_events WHERE user_id = ? GROUP BY provider, model, key_source ORDER BY count DESC LIMIT 20'
         ).bind(user.id).all(),
@@ -1745,7 +1753,7 @@ async function routeApi(request, env, ctx = null) {
       return json({ ok: true }, 200, { 'set-cookie': clearSessionCookie(request) });
     }
 
-    // ---- Admin overview (server-side role check) ----
+    // Admin overview (role-checked server-side)
     if (path === '/api/admin/overview' && method === 'GET') {
       requireDb(env);
       if (!isOwnerOrAdmin(user)) return json({ error: 'Forbidden.' }, 403);
@@ -1765,7 +1773,7 @@ async function routeApi(request, env, ctx = null) {
       });
     }
 
-    // ---- Prompt Library ----
+    // Prompt library
     if (path === '/api/prompts' && method === 'GET') {
       requireDb(env);
       const rows = await env.DB.prepare('SELECT * FROM prompts WHERE user_id = ? ORDER BY updated_at DESC').bind(user.id).all();
@@ -1798,7 +1806,7 @@ async function routeApi(request, env, ctx = null) {
       return json({ ok: true });
     }
 
-    // ---- Global Search (titles, messages, files) ----
+    // Global search (titles, messages, files)
     if (path === '/api/search' && method === 'GET') {
       requireDb(env);
       const q = String(url.searchParams.get('q') || '').trim();
@@ -1822,7 +1830,7 @@ async function routeApi(request, env, ctx = null) {
       });
     }
 
-    // ---- Image generation direct route ----
+    // Direct image generation route
     if (path === '/api/images/generate' && method === 'POST') {
       requireDb(env);
       const body = await readJson(request);
@@ -1844,7 +1852,7 @@ async function routeApi(request, env, ctx = null) {
       return json({ file, provider: gen.provider, providerName: providerLabelFor(gen.provider, byokKeys, vaultEntries), model: gen.model, keySource: gen.keySource, attempts: gen.attempts }, 201);
     }
 
-    // ---- Multi-model compare (Arena) ----
+    // Side-by-side model compare
     if (path === '/api/chat/compare' && method === 'POST') {
       requireDb(env);
       const body = await readJson(request);
@@ -1881,7 +1889,7 @@ async function routeApi(request, env, ctx = null) {
       return json({ results });
     }
 
-    // ---- Projects ----
+    // Projects
     if (path === '/api/projects' && method === 'GET') {
       requireDb(env);
       const rows = (await hasMultiUserSchema(env))
@@ -1940,7 +1948,7 @@ async function routeApi(request, env, ctx = null) {
       return json({ ok: true });
     }
 
-    // ---- Conversations & Messages ----
+    // Conversations & messages
     match = path.match(/^\/api\/projects\/([^/]+)\/conversations$/);
     if (match && method === 'GET') {
       requireDb(env);
@@ -2012,7 +2020,7 @@ async function routeApi(request, env, ctx = null) {
     if (path === '/api/chat/stream' && method === 'POST') return await handleChatRequest(request, env, ctx, user, { stream: true });
     if (path === '/api/chat' && method === 'POST') return await handleChatRequest(request, env, ctx, user, { stream: false });
 
-    // ---- Project Memory & Auto-Fill ----
+    // Project memory & auto-fill
     match = path.match(/^\/api\/projects\/([^/]+)\/memory$/);
     if (match && method === 'GET') {
       requireDb(env);
@@ -2074,7 +2082,7 @@ async function routeApi(request, env, ctx = null) {
       return json({ error: 'Could not auto-fill notes from this conversation.' }, 502);
     }
 
-    // ---- Files ----
+    // Files
     match = path.match(/^\/api\/projects\/([^/]+)\/files$/);
     if (match && method === 'GET') {
       requireDb(env);
@@ -2242,7 +2250,7 @@ async function routeApi(request, env, ctx = null) {
       return json({ file: { id: fileId, name: fileName, content_type: contentType, size: contentBytes } }, 201);
     }
 
-    // ---- Checkpoints (ref-counted KV + auto-backup before restore) ----
+    // Checkpoints (ref-counted KV, auto-backup before restore)
     match = path.match(/^\/api\/projects\/([^/]+)\/checkpoints$/);
     if (match && method === 'GET') {
       requireDb(env);
@@ -2338,16 +2346,16 @@ async function routeApi(request, env, ctx = null) {
       return json({ ok: true });
     }
 
-    // ---- Handoff ----
+    // Handoff
     match = path.match(/^\/api\/projects\/([^/]+)\/handoff$/);
     if (match && method === 'GET') {
       requireDb(env);
-      const [project, memory, conversations] = await Promise.all([
-        getProjectForUser(env, match[1], user),
+      const project = await getProjectForUser(env, match[1], user);
+      if (!project) return json({ error: 'Project not found.' }, 404);
+      const [memory, conversations] = await Promise.all([
         env.DB.prepare('SELECT * FROM project_memory WHERE project_id = ?').bind(match[1]).first(),
         env.DB.prepare('SELECT id, title, updated_at FROM conversations WHERE project_id = ? ORDER BY updated_at DESC, rowid DESC LIMIT 1').bind(match[1]).first(),
       ]);
-      if (!project) return json({ error: 'Project not found.' }, 404);
       let recent = [];
       if (conversations) {
         const rows = await env.DB.prepare('SELECT role, content FROM messages WHERE conversation_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 8').bind(conversations.id).all();

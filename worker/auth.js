@@ -109,8 +109,7 @@ export async function clearRateLimit(env, keyHash) {
   await env.DB.prepare('DELETE FROM login_rate_limits WHERE key_hash = ?').bind(keyHash).run();
 }
 
-// Canonical Cloudflare Turnstile verification.
-// Fails closed whenever TURNSTILE_SECRET is configured.
+// Cloudflare Turnstile verification (fails closed when TURNSTILE_SECRET is set).
 export async function verifyTurnstile(request, env, token, expectedAction) {
   if (!env.TURNSTILE_SECRET) return { ok: true, skipped: true };
   if (typeof token !== 'string' || token.length === 0 || token.length > 2048) {
@@ -378,7 +377,7 @@ export async function handleAuthRoute(request, env, ctx, session) {
     return json({ ok: true }, 200, { 'set-cookie': clearSessionCookie(request) });
   }
 
-  // ---- Register (email + password) ----
+  // Register (email + password)
   if (path === '/api/auth/register' && method === 'POST') {
     if (!(await hasMultiUserSchema(env))) return json({ error: 'Database migrations are required. Run npm run db:remote.' }, 503);
     const body = await readJson(request);
@@ -441,7 +440,7 @@ export async function handleAuthRoute(request, env, ctx, session) {
     }, 201, { 'set-cookie': createdSession.cookie });
   }
 
-  // ---- Login (email + password OR legacy owner password) ----
+  // Login (email + password, or legacy owner password)
   if (path === '/api/auth/login' && method === 'POST') {
     const body = await readJson(request);
     const email = normalizeEmail(body.email);
@@ -505,7 +504,7 @@ export async function handleAuthRoute(request, env, ctx, session) {
     return json({ ok: true, authRequired: true, user: sanitizeUser(user) }, 200, { 'set-cookie': created.cookie });
   }
 
-  // ---- Request Email OTP (for passwordless sign-in or email verification) ----
+  // Request email OTP (passwordless sign-in or email verification)
   if (path === '/api/auth/otp/request' && method === 'POST') {
     if (!(await hasMultiUserSchema(env))) return json({ error: 'Database migrations are required.' }, 503);
     if (!isBrevoConfigured(env)) return json({ error: 'Email OTP is not configured on this server yet.' }, 503);
@@ -533,7 +532,7 @@ export async function handleAuthRoute(request, env, ctx, session) {
     return json({ ok: true, message: 'A 6-digit verification code has been sent to your email.' });
   }
 
-  // ---- Verify Email OTP ----
+  // Verify email OTP
   if (path === '/api/auth/otp/verify' && method === 'POST') {
     if (!(await hasMultiUserSchema(env))) return json({ error: 'Database migrations are required.' }, 503);
     const body = await readJson(request);
@@ -585,7 +584,7 @@ export async function handleAuthRoute(request, env, ctx, session) {
     return json({ ok: true, user: sanitizeUser(user) }, 200, { 'set-cookie': created.cookie });
   }
 
-  // ---- Forgot password ----
+  // Forgot password
   if (path === '/api/auth/password/forgot' && method === 'POST') {
     if (!(await hasMultiUserSchema(env))) return json({ error: 'Database migrations are required.' }, 503);
     if (!isBrevoConfigured(env)) return json({ error: 'Password reset emails are not configured yet.' }, 503);
@@ -614,7 +613,7 @@ export async function handleAuthRoute(request, env, ctx, session) {
     return json({ ok: true, message: 'If an account exists for that email, a 6-digit reset code has been sent.' });
   }
 
-  // ---- Reset password with code ----
+  // Reset password with code
   if (path === '/api/auth/password/reset' && method === 'POST') {
     if (!(await hasMultiUserSchema(env))) return json({ error: 'Database migrations are required.' }, 503);
     const body = await readJson(request);
@@ -640,7 +639,7 @@ export async function handleAuthRoute(request, env, ctx, session) {
     return json({ ok: true, user: sanitizeUser({ ...user, password_hash: passwordHash, email_verified: 1 }) }, 200, { 'set-cookie': created.cookie });
   }
 
-  // ---- Start Google / GitHub OAuth (supports ?mode=link for signed-in account linking) ----
+  // Start Google / GitHub OAuth (?mode=link links to the signed-in account)
   const oauthStart = path.match(/^\/api\/auth\/oauth\/(google|github)$/);
   if (oauthStart && method === 'GET') {
     const provider = oauthStart[1];
@@ -699,7 +698,7 @@ export async function handleAuthRoute(request, env, ctx, session) {
     return new Response(null, { status: 302, headers: { location: authUrl, 'set-cookie': stateCookie } });
   }
 
-  // ---- OAuth Callback (Google / GitHub) ----
+  // OAuth callback (Google / GitHub)
   const oauthCallback = path.match(/^\/api\/auth\/oauth\/(google|github)\/callback$/);
   if (oauthCallback && method === 'GET') {
     const provider = oauthCallback[1];
@@ -864,7 +863,7 @@ export async function handleAuthRoute(request, env, ctx, session) {
     }
   }
 
-  // ---- Authenticated account management routes below ----
+  // Signed-in account management routes
   if (!session?.authenticated) return json({ error: 'Please sign in to continue.' }, 401);
 
   if (path === '/api/auth/logout-all' && method === 'POST') {
