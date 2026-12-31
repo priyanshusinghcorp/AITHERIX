@@ -32,17 +32,41 @@ jobs:
           trap 'rm -f .worker-secrets' EXIT
           test -n "$APP_PASSWORD" || (echo 'APP_PASSWORD secret is required' && exit 1)
           test -n "$SESSION_SECRET" || (echo 'SESSION_SECRET secret is required' && exit 1)
-          printf 'APP_PASSWORD=%s\nSESSION_SECRET=%s\n' "$APP_PASSWORD" "$SESSION_SECRET" > .worker-secrets
+          printf 'SESSION_SECRET=%s\n' "$SESSION_SECRET" > .worker-secrets
+          [ -z "$APP_PASSWORD" ] || printf 'APP_PASSWORD=%s\n' "$APP_PASSWORD" >> .worker-secrets
+          [ -z "$API_VAULT_SECRET" ] || printf 'API_VAULT_SECRET=%s\n' "$API_VAULT_SECRET" >> .worker-secrets
           [ -z "$GEMINI_API_KEY" ] || printf 'GEMINI_API_KEY=%s\n' "$GEMINI_API_KEY" >> .worker-secrets
           [ -z "$GROQ_API_KEY" ] || printf 'GROQ_API_KEY=%s\n' "$GROQ_API_KEY" >> .worker-secrets
           [ -z "$OPENROUTER_API_KEY" ] || printf 'OPENROUTER_API_KEY=%s\n' "$OPENROUTER_API_KEY" >> .worker-secrets
+          [ -z "$GOOGLE_CLIENT_ID" ] || printf 'GOOGLE_CLIENT_ID=%s\n' "$GOOGLE_CLIENT_ID" >> .worker-secrets
+          [ -z "$GOOGLE_CLIENT_SECRET" ] || printf 'GOOGLE_CLIENT_SECRET=%s\n' "$GOOGLE_CLIENT_SECRET" >> .worker-secrets
+          [ -z "$GITHUB_CLIENT_ID" ] || printf 'GITHUB_CLIENT_ID=%s\n' "$GITHUB_CLIENT_ID" >> .worker-secrets
+          [ -z "$GITHUB_CLIENT_SECRET" ] || printf 'GITHUB_CLIENT_SECRET=%s\n' "$GITHUB_CLIENT_SECRET" >> .worker-secrets
+          [ -z "$TURNSTILE_SITE_KEY" ] || printf 'TURNSTILE_SITE_KEY=%s\n' "$TURNSTILE_SITE_KEY" >> .worker-secrets
+          [ -z "$TURNSTILE_SECRET" ] || printf 'TURNSTILE_SECRET=%s\n' "$TURNSTILE_SECRET" >> .worker-secrets
+          [ -z "$TURNSTILE_HOSTNAMES" ] || printf 'TURNSTILE_HOSTNAMES=%s\n' "$TURNSTILE_HOSTNAMES" >> .worker-secrets
+          [ -z "$BREVO_API_KEY" ] || printf 'BREVO_API_KEY=%s\n' "$BREVO_API_KEY" >> .worker-secrets
+          [ -z "$BREVO_FROM_EMAIL" ] || printf 'BREVO_FROM_EMAIL=%s\n' "$BREVO_FROM_EMAIL" >> .worker-secrets
+          [ -z "$ADMIN_NOTIFICATION_EMAIL" ] || printf 'ADMIN_NOTIFICATION_EMAIL=%s\n' "$ADMIN_NOTIFICATION_EMAIL" >> .worker-secrets
+          [ -z "$OWNER_EMAIL" ] || printf 'OWNER_EMAIL=%s\n' "$OWNER_EMAIL" >> .worker-secrets
           npx wrangler deploy --secrets-file .worker-secrets
-          npx wrangler deploy --name aitherix --secrets-file .worker-secrets
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           APP_PASSWORD: ${{ secrets.APP_PASSWORD }}
           SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
+          API_VAULT_SECRET: ${{ secrets.API_VAULT_SECRET }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GITHUB_CLIENT_ID: ${{ secrets.GITHUB_CLIENT_ID }}
+          GITHUB_CLIENT_SECRET: ${{ secrets.GITHUB_CLIENT_SECRET }}
+          TURNSTILE_SITE_KEY: ${{ secrets.TURNSTILE_SITE_KEY }}
+          TURNSTILE_SECRET: ${{ secrets.TURNSTILE_SECRET }}
+          TURNSTILE_HOSTNAMES: ${{ secrets.TURNSTILE_HOSTNAMES }}
+          BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
+          BREVO_FROM_EMAIL: ${{ secrets.BREVO_FROM_EMAIL }}
+          ADMIN_NOTIFICATION_EMAIL: ${{ secrets.ADMIN_NOTIFICATION_EMAIL }}
+          OWNER_EMAIL: ${{ secrets.OWNER_EMAIL }}

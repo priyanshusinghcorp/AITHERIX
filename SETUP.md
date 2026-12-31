@@ -50,11 +50,25 @@ npx wrangler kv namespace create FILE_KV
 Update the IDs in `wrangler.jsonc`, then:
 
 1. Copy `.env.production.example` to `.env.production` and fill in `APP_PASSWORD`, `SESSION_SECRET`, and your API keys.
-2. Apply remote D1 migrations (includes `0001_initial.sql`, `0002_security_and_checkpoint_snapshots.sql`, and `0003_query_indexes.sql`):
+2. Apply remote D1 migrations (`0001`–`0005`):
 
 ```powershell
 npm run db:remote
 ```
+
+## Optional Auth, Turnstile & Email Secrets
+
+Set any of these in `.env.production` (and never commit `.env.production`):
+
+- `API_VAULT_SECRET`: Separate random 32+ byte secret for AES-256-GCM encryption of saved user API keys.
+- `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`: Google OAuth 2.0 credentials. Callback URL: `https://<your-domain>/api/auth/oauth/google/callback`.
+- `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`: GitHub OAuth App credentials. Callback URL: `https://<your-domain>/api/auth/oauth/github/callback`.
+- `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET`, `TURNSTILE_HOSTNAMES`: Cloudflare Turnstile widget keys and allowed hostnames (comma-separated).
+- `BREVO_API_KEY`, `BREVO_FROM_EMAIL`, `BREVO_FROM_NAME`: Brevo transactional email (free tier, 300 emails/day) for OTP, email verification, and password resets.
+- `OWNER_EMAIL`, `ALLOWED_EMAILS`: Optional owner email and comma-separated allowlist for invite-only mode.
+- `PUBLIC_SERVER_KEYS`, `DAILY_SERVER_CHAT_LIMIT`: Control whether non-owner users can use shared server keys and their daily request cap (default `15`).
+
+The deploy script automatically strips `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` before uploading Worker secrets.
 
 3. Run checks and deploy:
 

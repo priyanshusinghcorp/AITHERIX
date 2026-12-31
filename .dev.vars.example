@@ -1,6 +1,30 @@
 # Copy to .dev.vars for local development. Keep real keys out of Git.
 APP_PASSWORD=change-this-local-password
 SESSION_SECRET=replace-with-a-long-random-secret-at-least-32-characters
+API_VAULT_SECRET=replace-with-another-long-random-secret-for-key-encryption
 GEMINI_API_KEY=
 GROQ_API_KEY=
 OPENROUTER_API_KEY=
+
+# Optional: OAuth sign-in
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+GITHUB_CLIENT_ID=
+GITHUB_CLIENT_SECRET=
+
+# Optional: Cloudflare Turnstile bot protection
+TURNSTILE_SITE_KEY=
+TURNSTILE_SECRET=
+TURNSTILE_HOSTNAMES=localhost,127.0.0.1
+
+# Optional: Brevo email (OTP, verification, password reset)
+BREVO_API_KEY=
+BREVO_FROM_EMAIL=
+BREVO_FROM_NAME=AITHERIX
+ADMIN_NOTIFICATION_EMAIL=
+
+# Optional: restrict signup to specific comma-separated emails
+ALLOWED_EMAILS=
+OWNER_EMAIL=
+PUBLIC_SERVER_KEYS=true
+DAILY_SERVER_CHAT_LIMIT=15

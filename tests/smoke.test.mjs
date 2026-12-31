@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import worker from '../worker/index.js';
 
 const sqlite = new DatabaseSync(':memory:');
-for (const file of ['0001_initial.sql', '0002_security_and_checkpoint_snapshots.sql', '0003_query_indexes.sql', '0004_fallback_metadata.sql']) {
+for (const file of ['0001_initial.sql', '0002_security_and_checkpoint_snapshots.sql', '0003_query_indexes.sql', '0004_fallback_metadata.sql', '0005_multi_user_auth_and_vault.sql']) {
   sqlite.exec(await readFile(new URL(`../migrations/${file}`, import.meta.url), 'utf8'));
 }
 const DB = {

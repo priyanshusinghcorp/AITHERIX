@@ -5,12 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev --port 8787",
-    "build": "node --check worker/index.js && node --check public/app.js",
+    "build": "node --check worker/index.js && node --check worker/auth.js && node --check worker/crypto.js && node --check worker/email.js && node --check worker/models.js && node --check worker/utils.js && node --check public/app.js",
     "deploy": "npm run build && node scripts/deploy.mjs",
     "db:local": "wrangler d1 migrations apply maw-db --local",
     "db:remote": "wrangler d1 migrations apply maw-db --remote",
     "db:backup": "wrangler d1 export maw-db --remote --output=./backups/maw-db.sql",
-    "test": "node tests/smoke.test.mjs && node --disable-warning=ExperimentalWarning tests/integration.test.mjs && node tests/layout.test.mjs"
+    "test": "node --disable-warning=ExperimentalWarning tests/smoke.test.mjs && node --disable-warning=ExperimentalWarning tests/integration.test.mjs && node --disable-warning=ExperimentalWarning tests/multiuser.test.mjs && node tests/layout.test.mjs"
   },
   "devDependencies": {
     "wrangler": "^4.54.0"

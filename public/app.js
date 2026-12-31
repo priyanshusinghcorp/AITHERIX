@@ -76,15 +76,19 @@ function attachByokHeader(headers) {
 }
 
 const state = {
-  authRequired: false, authenticated: false, health: null, providers: [],
+  authRequired: false, authenticated: false, authConfig: null, user: null,
+  health: null, providers: [],
   projects: [], activeProject: null, conversations: [], activeConversation: null, messages: [],
   models: [], selectedProvider: 'groq', selectedModel: 'openai/gpt-oss-120b', effort: 'auto',
-  autoFallback: true, view: 'chat', files: [], activeFile: null, fileContent: '', fileDirty: false,
+  autoFallback: true, showPaidModels: false, zeroCostMode: true,
+  view: 'chat', files: [], activeFile: null, fileContent: '', fileDirty: false,
   fileSearch: '', memory: { summary: '', currentTask: '', completed: [], decisions: [], nextSteps: [] },
   memoryDirty: false, attached: [], checkpoints: [], sending: false, abortController: null,
   chatSearch: '', codeBlocks: new Map(), tableData: new Map(), autoScroll: true, speakingMessageId: null,
   activeRecognition: null, activePreviewUrl: null, uploading: [],
   capFilter: 'all', imageMode: false, byokKeys: loadByokKeys(),
+  vaultKeys: [], customModels: [],
+  authMode: 'login', turnstileWidgetId: null, turnstileToken: '',
 };
 
 const TEXT_FILE_RE = /\.(txt|md|markdown|json|csv|tsv|html?|css|js|jsx|ts|tsx|mjs|cjs|py|java|c|cpp|h|hpp|cs|go|rs|php|rb|sh|sql|yaml|yml|toml|ini|xml|svg|env|gitignore|log)$/i;
@@ -432,7 +436,10 @@ function messageHtml(message, index, total, previousAssistant = null, isNew = fa
     : '';
 
   const actions = role === 'user'
-    ? `<div class="message-actions"><button type="button" data-copy-message="${escapeHtml(message.id || '')}">${ICONS.copy}<span>Copy</span></button></div>`
+    ? `<div class="message-actions">
+        <button type="button" data-copy-message="${escapeHtml(message.id || '')}">${ICONS.copy}<span>Copy</span></button>
+        ${!state.sending && message.id && !message.id.startsWith('pending-') ? `<button type="button" data-edit-message="${escapeHtml(message.id)}">${ICONS.edit}<span>Edit</span></button>` : ''}
+      </div>`
     : !message.streaming && !message.errorCard
       ? `<div class="message-actions">
           <button type="button" data-copy-message="${escapeHtml(message.id || '')}">${ICONS.copy}<span>Copy</span></button>
@@ -681,6 +688,7 @@ function renderModelSelectOptions() {
   }
   select.innerHTML = list.map(model => {
     const tags = modelTags(model);
+    if (model.tier === 'paid') tags.push('Paid');
     const suffix = tags.length ? ` [${tags.join(' · ')}]` : '';
     return `<option value="${escapeHtml(model.id)}">${escapeHtml((model.name || model.id) + suffix)}</option>`;
   }).join('');
@@ -775,7 +783,8 @@ async function loadModels(provider, preserve = false, preferredModel = '') {
   const select = $('#model-select');
   select.innerHTML = '<option>Loading models…</option>';
   try {
-    const data = await api(`/api/models?provider=${encodeURIComponent(provider)}`);
+    const paidParam = state.showPaidModels ? '&includePaid=1' : '';
+    const data = await api(`/api/models?provider=${encodeURIComponent(provider)}${paidParam}`);
     state.models = data.models || [];
   } catch (error) {
     state.models = [];
@@ -1014,7 +1023,7 @@ async function sendMessage(text, { fromComposer = false, forceImage = false, ski
   const byokPayload = getByokPayload();
   const hasAnyProvider = state.providers.some(p => p.configured) || Object.keys(byokPayload).length > 0;
   if (!hasAnyProvider) {
-    toast('Connect a provider or paste your own API key in Settings.', 'error');
+    toast('Connect a provider or add your API key in Settings.', 'error');
     showSettings('keys');
     return;
   }
@@ -1199,6 +1208,7 @@ async function sendMessage(text, { fromComposer = false, forceImage = false, ski
         model: state.selectedModel,
         effort: state.effort,
         autoFallback: state.autoFallback,
+        zeroCostMode: state.zeroCostMode,
         forceImage: useImage,
         byokKeys: byokPayload,
       }),
@@ -2217,11 +2227,25 @@ async function showSettings(initialTab = 'keys') {
   };
 
   const content = `<div>
-    <div class="settings-tabs" role="tablist">
-      <button type="button" class="settings-tab ${initialTab === 'keys' ? 'active' : ''}" data-settings-tab="keys" role="tab">Providers &amp; API Keys</button>
-      <button type="button" class="settings-tab ${initialTab === 'prefs' ? 'active' : ''}" data-settings-tab="prefs" role="tab">Preferences</button>
+    <div class="settings-tabs wide" role="tablist">
+      <button type="button" class="settings-tab ${initialTab === 'keys' ? 'active' : ''}" data-settings-tab="keys" role="tab">API Keys</button>
+      <button type="button" class="settings-tab ${initialTab === 'models' ? 'active' : ''}" data-settings-tab="models" role="tab">Models</button>
+      <button type="button" class="settings-tab ${initialTab === 'security' ? 'active' : ''}" data-settings-tab="security" role="tab">Security</button>
+      <button type="button" class="settings-tab ${initialTab === 'prefs' ? 'active' : ''}" data-settings-tab="prefs" role="tab">Prefs</button>
     </div>
-    <div id="settings-pane-keys" class="${initialTab === 'keys' ? '' : 'hidden'}">${renderByokCards()}</div>
+    <div id="settings-pane-keys" class="${initialTab === 'keys' ? '' : 'hidden'}">
+      <div id="vault-keys-section"><p class="tiny muted">Loading saved cloud API keys…</p></div>
+      <details style="margin-top:12px">
+        <summary class="tiny muted" style="cursor:pointer;font-weight:600">Quick browser-only keys (optional fallback)</summary>
+        <div style="margin-top:10px">${renderByokCards()}</div>
+      </details>
+    </div>
+    <div id="settings-pane-models" class="${initialTab === 'models' ? '' : 'hidden'}">
+      <div id="custom-models-section"><p class="tiny muted">Loading models…</p></div>
+    </div>
+    <div id="settings-pane-security" class="${initialTab === 'security' ? '' : 'hidden'}">
+      <div id="security-section"><p class="tiny muted">Loading account &amp; security…</p></div>
+    </div>
     <div id="settings-pane-prefs" class="${initialTab === 'prefs' ? '' : 'hidden'}">
       <div class="settings-row">
         <div><strong>Appearance</strong><small>Switch between dark and light themes.</small></div>
@@ -2232,15 +2256,25 @@ async function showSettings(initialTab = 'keys') {
         <label class="toggle-label"><input type="checkbox" id="settings-fallback-toggle" ${state.autoFallback ? 'checked' : ''}><span class="toggle"></span></label>
       </div>
       <div class="settings-row">
-        <div><strong>Upload limit</strong><small>Files &amp; generated images stored in Workers KV (max 20 versions).</small></div>
-        <span class="status-pill ready">8 MB</span>
+        <div><strong>Zero-Cost fallback mode</strong><small>Never auto-switch to paid API keys during fallback.</small></div>
+        <label class="toggle-label"><input type="checkbox" id="settings-zerocost-toggle" ${state.zeroCostMode ? 'checked' : ''}><span class="toggle"></span></label>
       </div>
+      <div class="settings-row">
+        <div><strong>Show paid models</strong><small>Include paid OpenRouter, Gemini &amp; custom models in the picker.</small></div>
+        <label class="toggle-label"><input type="checkbox" id="settings-paid-toggle" ${state.showPaidModels ? 'checked' : ''}><span class="toggle"></span></label>
+      </div>
+      <div class="modal-form" style="margin-top:10px">
+        <label for="settings-system-instructions">Personal instructions (shared across projects)</label>
+        <textarea id="settings-system-instructions" class="modal-input modal-textarea" rows="3" maxlength="2000" placeholder="Optional tone, language, or coding preferences…"></textarea>
+        <button type="button" class="subtle-button" id="settings-save-prefs" style="align-self:flex-start;margin-top:6px">Save instructions</button>
+      </div>
+      <div id="usage-section" style="margin-top:12px"></div>
       <p class="settings-section-label">KEYBOARD SHORTCUTS</p>
       <div class="shortcuts-list">
         <div class="shortcut-item"><span>Send message</span><kbd>Enter</kbd></div>
         <div class="shortcut-item"><span>New line</span><kbd>Shift+Enter</kbd></div>
         <div class="shortcut-item"><span>Save file / memory</span><kbd>Ctrl+S</kbd></div>
-        <div class="shortcut-item"><span>Search chats</span><kbd>Ctrl+K</kbd></div>
+        <div class="shortcut-item"><span>Global search</span><kbd>Ctrl+K</kbd></div>
         <div class="shortcut-item"><span>New chat</span><kbd>Alt+N</kbd></div>
         <div class="shortcut-item"><span>Close modal / menu</span><kbd>Esc</kbd></div>
       </div>
@@ -2261,10 +2295,17 @@ async function showSettings(initialTab = 'keys') {
     tab.addEventListener('click', () => {
       const target = tab.dataset.settingsTab;
       modal.querySelectorAll('[data-settings-tab]').forEach(t => t.classList.toggle('active', t.dataset.settingsTab === target));
-      $('#settings-pane-keys')?.classList.toggle('hidden', target !== 'keys');
-      $('#settings-pane-prefs')?.classList.toggle('hidden', target !== 'prefs');
+      ['keys', 'models', 'security', 'prefs'].forEach(pane => {
+        $(`#settings-pane-${pane}`)?.classList.toggle('hidden', pane !== target);
+      });
     });
   });
+
+  // Load encrypted cloud vault, models manager, security & usage asynchronously.
+  loadVaultSection(modal);
+  loadModelsSection(modal);
+  loadSecuritySection(modal);
+  loadPrefsAndUsage(modal);
 
   // Eye toggles
   modal.querySelectorAll('[data-byok-eye]').forEach(btn => {
@@ -2388,6 +2429,23 @@ async function showSettings(initialTab = 'keys') {
     state.autoFallback = event.target.checked;
     $('#auto-fallback').checked = state.autoFallback;
     localStorage.setItem('maw-auto-fallback', String(state.autoFallback));
+    api('/api/user/settings', { method: 'PUT', body: JSON.stringify({ autoFallback: state.autoFallback }) }).catch(() => {});
+  });
+  $('#settings-zerocost-toggle')?.addEventListener('change', event => {
+    state.zeroCostMode = event.target.checked;
+    api('/api/user/settings', { method: 'PUT', body: JSON.stringify({ zeroCostMode: state.zeroCostMode }) }).catch(() => {});
+    toast(state.zeroCostMode ? 'Zero-cost fallback mode enabled.' : 'Paid API keys allowed in fallback.');
+  });
+  $('#settings-paid-toggle')?.addEventListener('change', async event => {
+    state.showPaidModels = event.target.checked;
+    const paidChk = $('#show-paid-models');
+    if (paidChk) paidChk.checked = state.showPaidModels;
+    await loadModels(state.selectedProvider, true);
+  });
+  $('#settings-save-prefs')?.addEventListener('click', async () => {
+    const val = $('#settings-system-instructions')?.value || '';
+    await api('/api/user/settings', { method: 'PUT', body: JSON.stringify({ systemInstructions: val }) });
+    toast('Personal instructions saved.');
   });
 }
 
@@ -2511,17 +2569,169 @@ function applyTheme(theme) {
   if (meta) meta.setAttribute('content', value === 'light' ? '#ffffff' : '#000000');
 }
 
+function updateAccountUi() {
+  const nameEl = $('#account-name');
+  const emailEl = $('#account-email');
+  const avatarEl = $('#account-avatar');
+  if (state.user) {
+    const label = state.user.name || state.user.email || 'Account';
+    if (nameEl) nameEl.textContent = label;
+    if (emailEl) emailEl.textContent = state.user.email || '';
+    if (avatarEl) {
+      if (state.user.avatarUrl && /^https:\/\//i.test(state.user.avatarUrl)) {
+        avatarEl.innerHTML = `<img src="${escapeHtml(state.user.avatarUrl)}" alt="" style="width:100%;height:100%;border-radius:inherit;object-fit:cover" />`;
+      } else {
+        avatarEl.textContent = label.charAt(0).toUpperCase();
+      }
+    }
+  } else {
+    if (nameEl) nameEl.textContent = 'Personal workspace';
+    if (emailEl) emailEl.textContent = 'Private instance';
+    if (avatarEl) avatarEl.textContent = 'P';
+  }
+}
+
+let turnstileScriptPromise = null;
+function loadTurnstileScript() {
+  if (window.turnstile) return Promise.resolve();
+  if (turnstileScriptPromise) return turnstileScriptPromise;
+  turnstileScriptPromise = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+    s.async = true;
+    s.defer = true;
+    s.onload = () => resolve();
+    s.onerror = () => reject(new Error('Could not load security check.'));
+    document.head.append(s);
+  });
+  return turnstileScriptPromise;
+}
+
+async function renderTurnstileWidget(action = 'login') {
+  const host = $('#turnstile-container');
+  const cfg = state.authConfig;
+  state.turnstileToken = '';
+  if (!host) return;
+  if (!cfg?.turnstileEnabled || !cfg.turnstileSiteKey || state.authMode === 'legacy') {
+    host.classList.add('hidden');
+    host.innerHTML = '';
+    state.turnstileWidgetId = null;
+    return;
+  }
+  host.classList.remove('hidden');
+  try {
+    await loadTurnstileScript();
+    host.innerHTML = '';
+    state.turnstileWidgetId = window.turnstile.render(host, {
+      sitekey: cfg.turnstileSiteKey,
+      action,
+      theme: (document.documentElement.getAttribute('data-theme') || 'dark') === 'light' ? 'light' : 'dark',
+      callback: token => { state.turnstileToken = token; },
+      'expired-callback': () => { state.turnstileToken = ''; },
+      'error-callback': () => { state.turnstileToken = ''; },
+    });
+  } catch { /* handled on submit */ }
+}
+
+function resetTurnstileWidget() {
+  state.turnstileToken = '';
+  if (window.turnstile && state.turnstileWidgetId !== null) {
+    try { window.turnstile.reset(state.turnstileWidgetId); } catch { /* ignore */ }
+  }
+}
+
+function setAuthMode(mode) {
+  state.authMode = mode;
+  const heading = $('#auth-heading');
+  const sub = $('#auth-subheading');
+  const nameGrp = $('#auth-name-group');
+  const emailGrp = $('#auth-email-group');
+  const pwGrp = $('#auth-password-group');
+  const pwLabel = $('#login-password-label');
+  const codeGrp = $('#auth-code-group');
+  const submitLbl = $('#login-submit-label');
+  const forgotLink = $('#auth-forgot-link');
+  const legacyToggle = $('#auth-legacy-toggle');
+  const backLink = $('#auth-back-login');
+  const errEl = $('#login-error');
+  const infoEl = $('#login-info');
+  if (errEl) errEl.textContent = '';
+  if (infoEl) { infoEl.textContent = ''; infoEl.classList.add('hidden'); }
+
+  $$('.auth-tab').forEach(t => t.classList.toggle('active', t.dataset.authMode === mode));
+  const cfg = state.authConfig || {};
+
+  nameGrp?.classList.toggle('hidden', mode !== 'signup');
+  emailGrp?.classList.toggle('hidden', mode === 'legacy');
+  pwGrp?.classList.toggle('hidden', !['login', 'signup', 'reset', 'legacy'].includes(mode));
+  codeGrp?.classList.toggle('hidden', !['otp_verify', 'reset'].includes(mode));
+  forgotLink?.classList.toggle('hidden', !(mode === 'login' && cfg.emailEnabled));
+  legacyToggle?.classList.toggle('hidden', !(mode === 'login' && cfg.legacyPasswordEnabled));
+  backLink?.classList.toggle('hidden', !['forgot', 'reset', 'legacy', 'otp_verify'].includes(mode));
+
+  if (mode === 'login') {
+    heading.textContent = 'Welcome back';
+    sub.textContent = 'Sign in to your multi-model AI workspace.';
+    pwLabel.textContent = 'Password';
+    submitLbl.textContent = 'Sign in';
+    renderTurnstileWidget('login');
+  } else if (mode === 'signup') {
+    heading.textContent = 'Create your account';
+    sub.textContent = 'Start with free models or bring your own API keys.';
+    pwLabel.textContent = 'Password (min 8 chars)';
+    submitLbl.textContent = 'Create account';
+    renderTurnstileWidget('signup');
+  } else if (mode === 'otp') {
+    heading.textContent = 'Sign in with email code';
+    sub.textContent = 'We will email you a 6-digit one-time code.';
+    submitLbl.textContent = 'Send code';
+    renderTurnstileWidget('otp');
+  } else if (mode === 'otp_verify') {
+    heading.textContent = 'Enter verification code';
+    sub.textContent = 'Check your inbox for the 6-digit code.';
+    submitLbl.textContent = 'Verify & sign in';
+    renderTurnstileWidget('otp');
+  } else if (mode === 'forgot') {
+    heading.textContent = 'Reset your password';
+    sub.textContent = 'Enter your account email to receive a reset code.';
+    submitLbl.textContent = 'Send reset code';
+    renderTurnstileWidget('reset');
+  } else if (mode === 'reset') {
+    heading.textContent = 'Set a new password';
+    sub.textContent = 'Enter the 6-digit code sent to your email.';
+    pwLabel.textContent = 'New password';
+    submitLbl.textContent = 'Update password';
+    renderTurnstileWidget('reset');
+  } else if (mode === 'legacy') {
+    heading.textContent = 'Workspace password';
+    sub.textContent = 'Sign in with the configured owner password.';
+    pwLabel.textContent = 'Workspace password';
+    submitLbl.textContent = 'Unlock workspace';
+    renderTurnstileWidget('login');
+  }
+}
+
 function showLoginScreen() {
   $('#login-screen').classList.remove('hidden');
   $('#app').classList.add('hidden');
   $('#login-password').value = '';
   $('#login-error').textContent = '';
-  setTimeout(() => $('#login-password')?.focus(), 50);
+  const cfg = state.authConfig || {};
+  const hasOauth = Boolean(cfg.googleEnabled || cfg.githubEnabled);
+  $('#oauth-buttons')?.classList.toggle('hidden', !hasOauth);
+  $('#auth-divider')?.classList.toggle('hidden', !hasOauth);
+  $('#oauth-google')?.classList.toggle('hidden', !cfg.googleEnabled);
+  $('#oauth-github')?.classList.toggle('hidden', !cfg.githubEnabled);
+  $('#auth-tab-otp')?.classList.toggle('hidden', !cfg.emailEnabled);
+  setAuthMode(cfg.googleEnabled || cfg.githubEnabled || cfg.emailEnabled || state.authConfig?.authEnabled ? 'login' : 'legacy');
+  setTimeout(() => ($('#login-email')?.offsetParent ? $('#login-email') : $('#login-password'))?.focus(), 50);
 }
 
 async function logout() {
   try { await api('/api/auth/logout', { method: 'POST', body: '{}' }); } catch { /* ignore */ }
   state.authenticated = false;
+  state.user = null;
+  state.vaultKeys = [];
   state.activeProject = null;
   state.activeConversation = null;
   state.messages = [];
@@ -2532,9 +2742,509 @@ async function logout() {
   state.uploading = [];
   state.memoryDirty = false;
   updateUploadUi();
+  updateAccountUi();
   resetEditor();
   showLoginScreen();
   toast('Signed out.');
+}
+
+async function loadVaultSection(modal) {
+  const host = modal.querySelector('#vault-keys-section');
+  if (!host) return;
+  try {
+    const data = await api('/api/vault');
+    state.vaultKeys = data.keys || [];
+    const listHtml = state.vaultKeys.length
+      ? state.vaultKeys.map(k => `
+        <div class="vault-item" data-vault-id="${escapeHtml(k.id)}">
+          <div class="vault-item-head">
+            <div><strong>${escapeHtml(k.label)}</strong> <span class="vault-badge">${escapeHtml(k.provider)}</span> <span class="vault-badge ${k.isPaid ? 'paid' : 'free'}">${k.isPaid ? 'Paid' : 'Free'}</span> <span class="vault-badge ${k.status === 'valid' ? 'valid' : (k.status === 'error' ? 'error' : '')}">${escapeHtml(k.status)}</span></div>
+            <div class="byok-btn-group">
+              <button type="button" class="subtle-button" data-vault-test="${escapeHtml(k.id)}" data-vault-provider="${escapeHtml(k.provider)}" data-vault-model="${escapeHtml(k.defaultModel || '')}">Test</button>
+              <button type="button" class="subtle-button danger-text" data-vault-del="${escapeHtml(k.id)}">Delete</button>
+            </div>
+          </div>
+          <div class="vault-item-meta">
+            <span>Key: ••••${escapeHtml(k.last4)}</span>
+            ${k.defaultModel ? `<span>Model: ${escapeHtml(k.defaultModel)}</span>` : ''}
+            ${k.baseUrl ? `<span>${escapeHtml(k.baseUrl)}</span>` : ''}
+          </div>
+          <div class="byok-test-result" data-vault-result="${escapeHtml(k.id)}"></div>
+        </div>`).join('')
+      : '<p class="tiny muted" style="margin:6px 0 10px">No cloud API keys saved yet. Add free or paid keys below — encrypted with AES-256-GCM so you never have to paste them again.</p>';
+
+    host.innerHTML = `
+      <p class="settings-section-label" style="margin-top:0">SAVED CLOUD API KEYS (ENCRYPTED)</p>
+      ${listHtml}
+      <div class="byok-card" style="margin-top:10px">
+        <div class="byok-card-head"><div><strong>Add a new API key</strong><small>Save multiple keys per provider (free or paid)</small></div></div>
+        <div class="byok-custom-grid">
+          <select id="vault-add-provider" class="modal-input">
+            <option value="groq">Groq</option>
+            <option value="gemini">Google Gemini</option>
+            <option value="openrouter">OpenRouter</option>
+            <option value="openai">OpenAI (Paid)</option>
+            <option value="deepseek">DeepSeek</option>
+            <option value="mistral">Mistral</option>
+            <option value="together">Together AI</option>
+            <option value="fireworks">Fireworks AI</option>
+            <option value="cerebras">Cerebras</option>
+            <option value="custom">Custom OpenAI-Compatible</option>
+          </select>
+          <input id="vault-add-label" class="modal-input" type="text" placeholder="Label (e.g. My Paid OpenRouter)" />
+        </div>
+        <div class="byok-custom-grid">
+          <input id="vault-add-model" class="modal-input" type="text" placeholder="Default model ID (optional)" />
+          <input id="vault-add-baseurl" class="modal-input" type="url" placeholder="Base URL (required for Custom)" />
+        </div>
+        <div class="byok-input-row">
+          <input id="vault-add-key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste API key…" />
+        </div>
+        <div class="byok-controls">
+          <div style="display:flex;gap:12px;flex-wrap:wrap">
+            <label class="toggle-label" style="font-size:11.5px"><input type="checkbox" id="vault-add-paid"><span class="toggle"></span><span>Paid key</span></label>
+            <label class="toggle-label" style="font-size:11.5px"><input type="checkbox" id="vault-add-prefer" checked><span class="toggle"></span><span>Prefer over server key</span></label>
+            <label class="toggle-label" style="font-size:11.5px"><input type="checkbox" id="vault-add-vision"><span class="toggle"></span><span>Supports vision</span></label>
+          </div>
+          <button type="button" class="primary-button small" id="vault-add-submit">Save to vault</button>
+        </div>
+      </div>`;
+
+    host.querySelector('#vault-add-submit')?.addEventListener('click', async () => {
+      const payload = {
+        provider: host.querySelector('#vault-add-provider').value,
+        label: host.querySelector('#vault-add-label').value.trim(),
+        defaultModel: host.querySelector('#vault-add-model').value.trim(),
+        baseUrl: host.querySelector('#vault-add-baseurl').value.trim(),
+        apiKey: host.querySelector('#vault-add-key').value.trim(),
+        isPaid: host.querySelector('#vault-add-paid').checked,
+        prefer: host.querySelector('#vault-add-prefer').checked,
+        vision: host.querySelector('#vault-add-vision').checked,
+      };
+      if (!payload.apiKey) { toast('Paste an API key first.', 'error'); return; }
+      try {
+        await api('/api/vault', { method: 'POST', body: JSON.stringify(payload) });
+        toast('API key encrypted and saved.');
+        await refreshHealth();
+        await loadVaultSection(modal);
+        await loadModels(state.selectedProvider, true);
+      } catch (err) { toast(err.message, 'error'); }
+    });
+
+    host.querySelectorAll('[data-vault-del]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const ok = await confirmModal('Delete saved API key?', 'This encrypted key will be permanently removed from your vault.', 'Delete', true);
+        if (!ok) return;
+        await api(`/api/vault/${btn.dataset.vaultDel}`, { method: 'DELETE' });
+        toast('API key deleted.');
+        await refreshHealth();
+        await loadVaultSection(modal);
+      });
+    });
+
+    host.querySelectorAll('[data-vault-test]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const vid = btn.dataset.vaultTest;
+        const resEl = host.querySelector(`[data-vault-result="${vid}"]`);
+        if (resEl) { resEl.className = 'byok-test-result'; resEl.textContent = 'Testing…'; }
+        try {
+          const r = await api('/api/providers/test', {
+            method: 'POST',
+            body: JSON.stringify({ provider: btn.dataset.vaultProvider, model: btn.dataset.vaultModel || undefined, vaultKeyId: vid }),
+          });
+          if (resEl) {
+            resEl.className = `byok-test-result ${r.ok ? 'ok' : 'err'}`;
+            resEl.textContent = r.ok ? `✓ Working · ${r.model} (${r.latencyMs}ms)` : `✗ ${r.error}`;
+          }
+        } catch (err) {
+          if (resEl) { resEl.className = 'byok-test-result err'; resEl.textContent = `✗ ${err.message}`; }
+        }
+      });
+    });
+  } catch (err) {
+    host.innerHTML = `<p class="tiny muted">${escapeHtml(err.message)}</p>`;
+  }
+}
+
+async function loadModelsSection(modal) {
+  const host = modal.querySelector('#custom-models-section');
+  if (!host) return;
+  try {
+    const data = await api('/api/custom-models');
+    state.customModels = data.models || [];
+    const listHtml = state.customModels.length
+      ? state.customModels.map(m => `
+        <div class="vault-item">
+          <div class="vault-item-head">
+            <div><strong>${escapeHtml(m.display_name || m.model_id)}</strong> <span class="vault-badge">${escapeHtml(m.provider)}</span> <span class="vault-badge ${m.tier === 'paid' ? 'paid' : 'free'}">${escapeHtml(m.tier)}</span></div>
+            <div class="byok-btn-group">
+              <button type="button" class="subtle-button" data-cmodel-toggle="${escapeHtml(m.id)}" data-enabled="${m.enabled ? '1' : '0'}">${m.enabled ? 'Disable' : 'Enable'}</button>
+              <button type="button" class="subtle-button danger-text" data-cmodel-del="${escapeHtml(m.id)}">Delete</button>
+            </div>
+          </div>
+          <div class="vault-item-meta"><span>${escapeHtml(m.model_id)}</span>${m.vision ? '<span>Vision</span>' : ''}${m.reasoning ? '<span>Reasoning</span>' : ''}${m.kind === 'image' ? '<span>Image Gen</span>' : ''}</div>
+        </div>`).join('')
+      : '<p class="tiny muted">No custom models added yet. Add any free or paid model below.</p>';
+
+    host.innerHTML = `
+      <p class="settings-section-label" style="margin-top:0">CUSTOM &amp; PAID MODELS</p>
+      ${listHtml}
+      <div class="byok-card" style="margin-top:10px">
+        <div class="byok-card-head"><div><strong>Add a model</strong><small>Add any free or paid model ID to your picker</small></div></div>
+        <div class="byok-custom-grid">
+          <select id="cm-provider" class="modal-input">
+            <option value="groq">Groq</option>
+            <option value="gemini">Google Gemini</option>
+            <option value="openrouter">OpenRouter</option>
+            <option value="cloudflare">Cloudflare Workers AI</option>
+            <option value="openai">OpenAI</option>
+            <option value="deepseek">DeepSeek</option>
+            <option value="mistral">Mistral</option>
+            <option value="together">Together AI</option>
+            <option value="fireworks">Fireworks AI</option>
+            <option value="cerebras">Cerebras</option>
+            <option value="custom">Custom API</option>
+          </select>
+          <select id="cm-tier" class="modal-input">
+            <option value="free">Free tier</option>
+            <option value="paid">Paid model</option>
+            <option value="byok">BYOK</option>
+          </select>
+        </div>
+        <div class="byok-custom-grid">
+          <input id="cm-id" class="modal-input" type="text" placeholder="Model ID (e.g. gpt-4o)" />
+          <input id="cm-name" class="modal-input" type="text" placeholder="Display name (e.g. GPT-4o)" />
+        </div>
+        <div class="byok-controls">
+          <div style="display:flex;gap:12px;flex-wrap:wrap">
+            <label class="toggle-label" style="font-size:11.5px"><input type="checkbox" id="cm-vision"><span class="toggle"></span><span>Vision</span></label>
+            <label class="toggle-label" style="font-size:11.5px"><input type="checkbox" id="cm-reasoning"><span class="toggle"></span><span>Reasoning</span></label>
+            <label class="toggle-label" style="font-size:11.5px"><input type="checkbox" id="cm-image"><span class="toggle"></span><span>Image Gen</span></label>
+          </div>
+          <button type="button" class="primary-button small" id="cm-add-btn">Add model</button>
+        </div>
+      </div>`;
+
+    host.querySelector('#cm-add-btn')?.addEventListener('click', async () => {
+      const modelId = host.querySelector('#cm-id').value.trim();
+      if (!modelId) { toast('Enter a model ID.', 'error'); return; }
+      try {
+        await api('/api/custom-models', {
+          method: 'POST',
+          body: JSON.stringify({
+            provider: host.querySelector('#cm-provider').value,
+            tier: host.querySelector('#cm-tier').value,
+            modelId,
+            displayName: host.querySelector('#cm-name').value.trim() || modelId,
+            vision: host.querySelector('#cm-vision').checked,
+            reasoning: host.querySelector('#cm-reasoning').checked,
+            kind: host.querySelector('#cm-image').checked ? 'image' : 'chat',
+          }),
+        });
+        toast('Model added.');
+        await loadModelsSection(modal);
+        await loadModels(state.selectedProvider, true);
+      } catch (err) { toast(err.message, 'error'); }
+    });
+    host.querySelectorAll('[data-cmodel-toggle]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const next = btn.dataset.enabled !== '1';
+        await api(`/api/custom-models/${btn.dataset.cmodelToggle}`, { method: 'PATCH', body: JSON.stringify({ enabled: next }) });
+        await loadModelsSection(modal);
+        await loadModels(state.selectedProvider, true);
+      });
+    });
+    host.querySelectorAll('[data-cmodel-del]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        await api(`/api/custom-models/${btn.dataset.cmodelDel}`, { method: 'DELETE' });
+        toast('Model removed.');
+        await loadModelsSection(modal);
+        await loadModels(state.selectedProvider, true);
+      });
+    });
+  } catch (err) {
+    host.innerHTML = `<p class="tiny muted">${escapeHtml(err.message)}</p>`;
+  }
+}
+
+async function loadSecuritySection(modal) {
+  const host = modal.querySelector('#security-section');
+  if (!host) return;
+  try {
+    const [accountsData, sessionsData] = await Promise.all([
+      api('/api/auth/accounts'),
+      api('/api/auth/sessions'),
+    ]);
+    const linkedSet = new Set((accountsData.accounts || []).map(a => a.provider));
+    const cfg = state.authConfig || {};
+
+    const oauthRows = ['google', 'github'].map(p => {
+      const linked = linkedSet.has(p);
+      const label = p === 'google' ? 'Google' : 'GitHub';
+      const available = p === 'google' ? cfg.googleEnabled : cfg.githubEnabled;
+      const action = linked
+        ? `<button type="button" class="subtle-button danger-text" data-unlink-provider="${p}">Unlink</button>`
+        : (available ? `<a class="subtle-button" href="/api/auth/oauth/${p}?mode=link">Link ${label}</a>` : `<span class="tiny muted">Not configured</span>`);
+      return `<div class="security-row"><div><strong>${label}</strong><small>${linked ? 'Connected' : 'Not linked'}</small></div>${action}</div>`;
+    }).join('');
+
+    const sessRows = (sessionsData.sessions || []).map(s => `
+      <div class="security-row">
+        <div><strong>${escapeHtml(s.auth_method)}${s.current ? ' · This device' : ''}</strong><small>${escapeHtml((s.user_agent || 'Unknown device').slice(0, 68))} · ${formatDate(s.created_at)}</small></div>
+        ${s.current ? '' : `<button type="button" class="subtle-button danger-text" data-revoke-session="${escapeHtml(s.id)}">Revoke</button>`}
+      </div>`).join('') || '<p class="tiny muted">No active sessions listed.</p>';
+
+    host.innerHTML = `
+      <p class="settings-section-label" style="margin-top:0">CONNECTED ACCOUNTS</p>
+      ${oauthRows}
+      <p class="settings-section-label">PASSWORD</p>
+      <div class="byok-card">
+        <div class="byok-custom-grid">
+          ${accountsData.hasPassword ? '<input id="sec-cur-pw" class="modal-input" type="password" placeholder="Current password" />' : '<span class="tiny muted" style="align-self:center">No password set yet</span>'}
+          <input id="sec-new-pw" class="modal-input" type="password" placeholder="New password (min 8 chars)" />
+        </div>
+        <button type="button" class="subtle-button" id="sec-save-pw">${accountsData.hasPassword ? 'Change password' : 'Set password'}</button>
+      </div>
+      <p class="settings-section-label">ACTIVE SESSIONS</p>
+      ${sessRows}
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+        <button type="button" class="subtle-button" id="sec-export-data">Export my data</button>
+        <button type="button" class="subtle-button danger-text" id="sec-logout-all">Sign out all devices</button>
+        <button type="button" class="subtle-button danger-text" id="sec-delete-account">Delete account</button>
+      </div>`;
+
+    host.querySelectorAll('[data-unlink-provider]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        try {
+          await api(`/api/auth/accounts/${btn.dataset.unlinkProvider}`, { method: 'DELETE' });
+          toast('Account unlinked.');
+          loadSecuritySection(modal);
+        } catch (err) { toast(err.message, 'error'); }
+      });
+    });
+    host.querySelector('#sec-save-pw')?.addEventListener('click', async () => {
+      try {
+        await api('/api/auth/password/change', {
+          method: 'POST',
+          body: JSON.stringify({
+            currentPassword: host.querySelector('#sec-cur-pw')?.value || '',
+            newPassword: host.querySelector('#sec-new-pw')?.value || '',
+          }),
+        });
+        toast('Password updated. Other devices were signed out.');
+        loadSecuritySection(modal);
+      } catch (err) { toast(err.message, 'error'); }
+    });
+    host.querySelectorAll('[data-revoke-session]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        await api(`/api/auth/sessions/${btn.dataset.revokeSession}`, { method: 'DELETE' });
+        toast('Session revoked.');
+        loadSecuritySection(modal);
+      });
+    });
+    host.querySelector('#sec-logout-all')?.addEventListener('click', async () => {
+      const ok = await confirmModal('Sign out all devices?', 'Every active session including this one will be revoked.', 'Sign out all', true);
+      if (!ok) return;
+      await api('/api/auth/logout-all', { method: 'POST', body: '{}' });
+      closeModal();
+      showLoginScreen();
+    });
+    host.querySelector('#sec-export-data')?.addEventListener('click', () => {
+      window.location.href = '/api/user/export';
+    });
+    host.querySelector('#sec-delete-account')?.addEventListener('click', async () => {
+      const ok = await confirmModal('Delete your account?', 'This permanently deletes your profile, projects, chats, files, and saved API keys.', 'Delete forever', true);
+      if (!ok) return;
+      await api('/api/user/account', { method: 'DELETE' });
+      closeModal();
+      state.user = null;
+      showLoginScreen();
+      toast('Account deleted.');
+    });
+  } catch (err) {
+    host.innerHTML = `<p class="tiny muted">${escapeHtml(err.message)}</p>`;
+  }
+}
+
+async function loadPrefsAndUsage(modal) {
+  try {
+    const [settingsRes, usageRes] = await Promise.all([api('/api/user/settings'), api('/api/usage')]);
+    const s = settingsRes.settings || {};
+    state.zeroCostMode = s.zero_cost_mode !== 0;
+    const zToggle = modal.querySelector('#settings-zerocost-toggle');
+    if (zToggle) zToggle.checked = state.zeroCostMode;
+    const inst = modal.querySelector('#settings-system-instructions');
+    if (inst) inst.value = s.system_instructions || '';
+    const host = modal.querySelector('#usage-section');
+    if (host) {
+      const pct = usageRes.dailyServerLimit ? Math.min(100, Math.round((usageRes.todayServerRequests / usageRes.dailyServerLimit) * 100)) : 0;
+      const limitLabel = usageRes.dailyServerLimit ? `${usageRes.todayServerRequests} / ${usageRes.dailyServerLimit} today (shared keys)` : `${usageRes.todayServerRequests} today (unlimited)`;
+      host.innerHTML = `<p class="settings-section-label">USAGE</p>
+        <div class="security-row" style="flex-direction:column;align-items:stretch">
+          <div style="display:flex;justify-content:space-between;font-size:12px"><span>Daily shared quota</span><strong>${escapeHtml(limitLabel)}</strong></div>
+          ${usageRes.dailyServerLimit ? `<div class="usage-bar"><i style="width:${pct}%"></i></div>` : ''}
+          <small class="muted">Total tracked requests: ${usageRes.totalRequests}</small>
+        </div>`;
+    }
+  } catch { /* non-fatal */ }
+}
+
+async function showPromptsModal() {
+  const render = async () => {
+    const data = await api('/api/prompts');
+    const items = data.prompts || [];
+    const listHtml = items.length
+      ? items.map(p => `<div class="prompt-card">
+          <div style="min-width:0;flex:1"><strong>${escapeHtml(p.title)} <span class="vault-badge">${escapeHtml(p.category)}</span></strong><p>${escapeHtml(p.content.slice(0, 220))}</p></div>
+          <div class="byok-btn-group">
+            <button type="button" class="subtle-button" data-use-prompt="${escapeHtml(p.id)}">Use</button>
+            <button type="button" class="subtle-button danger-text" data-del-prompt="${escapeHtml(p.id)}">Delete</button>
+          </div>
+        </div>`).join('')
+      : '<p class="tiny muted">No saved prompts yet. Create reusable templates below.</p>';
+    showModal(
+      'Prompt Library',
+      'Save reusable prompts and insert them into chat with one click.',
+      `<div>${listHtml}
+        <div class="byok-card" style="margin-top:10px">
+          <div class="byok-custom-grid">
+            <input id="pl-title" class="modal-input" type="text" placeholder="Title (e.g. Code review)" />
+            <input id="pl-category" class="modal-input" type="text" placeholder="Category (e.g. Coding)" value="General" />
+          </div>
+          <textarea id="pl-content" class="modal-input modal-textarea" rows="3" placeholder="Prompt template…"></textarea>
+          <button type="button" class="primary-button small" id="pl-save-btn" style="margin-top:8px">Save prompt</button>
+        </div>
+      </div>`,
+      'Close',
+      async close => close(),
+      { hideCancel: true }
+    );
+    const modal = $('#modal-card');
+    modal.querySelector('#pl-save-btn')?.addEventListener('click', async () => {
+      const title = modal.querySelector('#pl-title').value.trim();
+      const content = modal.querySelector('#pl-content').value.trim();
+      if (!title || !content) { toast('Title and prompt text are required.', 'error'); return; }
+      await api('/api/prompts', { method: 'POST', body: JSON.stringify({ title, category: modal.querySelector('#pl-category').value.trim() || 'General', content }) });
+      toast('Prompt saved.');
+      render();
+    });
+    modal.querySelectorAll('[data-use-prompt]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const p = items.find(i => i.id === btn.dataset.usePrompt);
+        if (p) {
+          const inp = $('#prompt-input');
+          if (inp) {
+            inp.value = p.content;
+            inp.dispatchEvent(new Event('input'));
+            inp.focus();
+          }
+          setView('chat');
+          closeModal();
+        }
+      });
+    });
+    modal.querySelectorAll('[data-del-prompt]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        await api(`/api/prompts/${btn.dataset.delPrompt}`, { method: 'DELETE' });
+        render();
+      });
+    });
+  };
+  await render();
+}
+
+async function showGlobalSearchModal() {
+  showModal(
+    'Search workspace',
+    'Search across chat titles, message contents, and project files.',
+    `<div>
+      <input id="gs-input" class="modal-input" type="search" placeholder="Type at least 2 characters…" style="width:100%" />
+      <div id="gs-results" style="margin-top:12px"><p class="tiny muted">Start typing to search.</p></div>
+    </div>`,
+    'Close',
+    async close => close(),
+    { hideCancel: true }
+  );
+  const inp = $('#gs-input');
+  const resEl = $('#gs-results');
+  let timer = null;
+  inp?.addEventListener('input', () => {
+    clearTimeout(timer);
+    const q = inp.value.trim();
+    if (q.length < 2) { resEl.innerHTML = '<p class="tiny muted">Type at least 2 characters.</p>'; return; }
+    timer = setTimeout(async () => {
+      try {
+        const data = await api(`/api/search?q=${encodeURIComponent(q)}`);
+        let html = '';
+        if (data.conversations?.length) {
+          html += `<div class="search-result-group"><h4>Chats</h4>${data.conversations.map(c => `<button type="button" class="search-result-row" data-gs-chat="${escapeHtml(c.id)}" data-gs-proj="${escapeHtml(c.project_id)}"><strong>${escapeHtml(c.title)}</strong></button>`).join('')}</div>`;
+        }
+        if (data.messages?.length) {
+          html += `<div class="search-result-group"><h4>Messages</h4>${data.messages.map(m => `<button type="button" class="search-result-row" data-gs-chat="${escapeHtml(m.conversation_id)}" data-gs-proj="${escapeHtml(m.project_id)}"><strong>${escapeHtml(m.conversation_title || 'Chat')}</strong><small>${escapeHtml(m.snippet)}</small></button>`).join('')}</div>`;
+        }
+        if (data.files?.length) {
+          html += `<div class="search-result-group"><h4>Files</h4>${data.files.map(f => `<button type="button" class="search-result-row" data-gs-file="${escapeHtml(f.id)}" data-gs-proj="${escapeHtml(f.project_id)}"><strong>${escapeHtml(f.name)}</strong><small>${formatSize(f.size)}</small></button>`).join('')}</div>`;
+        }
+        resEl.innerHTML = html || '<p class="tiny muted">No matches found.</p>';
+        resEl.querySelectorAll('[data-gs-chat]').forEach(btn => btn.addEventListener('click', async () => {
+          const proj = state.projects.find(p => p.id === btn.dataset.gsProj);
+          if (proj && proj.id !== state.activeProject?.id) { state.activeProject = proj; await loadProjectData(); }
+          state.activeConversation = state.conversations.find(c => c.id === btn.dataset.gsChat) || { id: btn.dataset.gsChat };
+          await loadConversationMessages();
+          renderChats();
+          setView('chat');
+          closeModal();
+        }));
+        resEl.querySelectorAll('[data-gs-file]').forEach(btn => btn.addEventListener('click', async () => {
+          const proj = state.projects.find(p => p.id === btn.dataset.gsProj);
+          if (proj && proj.id !== state.activeProject?.id) { state.activeProject = proj; await loadProjectData(); }
+          setView('files');
+          await openFile(btn.dataset.gsFile);
+          closeModal();
+        }));
+      } catch (err) { resEl.innerHTML = `<p class="tiny muted">${escapeHtml(err.message)}</p>`; }
+    }, 220);
+  });
+}
+
+async function showCompareModal() {
+  const ready = state.providers.filter(p => p.configured);
+  if (!ready.length) { toast('Configure at least one provider first.', 'error'); return; }
+  const opts = ready.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join('');
+  showModal(
+    'Compare models',
+    'Send the same prompt to two models side by side.',
+    `<div>
+      <div class="byok-custom-grid">
+        <div><label class="tiny muted">Model A provider</label><select id="cmp-p1" class="modal-input">${opts}</select><input id="cmp-m1" class="modal-input" style="margin-top:5px" placeholder="Model ID (optional)" /></div>
+        <div><label class="tiny muted">Model B provider</label><select id="cmp-p2" class="modal-input">${opts}</select><input id="cmp-m2" class="modal-input" style="margin-top:5px" placeholder="Model ID (optional)" /></div>
+      </div>
+      <textarea id="cmp-prompt" class="modal-input modal-textarea" rows="3" placeholder="Enter your prompt to compare…" style="margin-top:8px;width:100%"></textarea>
+      <div id="cmp-results"></div>
+    </div>`,
+    'Compare',
+    async () => {
+      const prompt = $('#cmp-prompt').value.trim();
+      if (!prompt) { toast('Enter a prompt first.', 'error'); return; }
+      const p1 = $('#cmp-p1').value;
+      const p2 = $('#cmp-p2').value;
+      const defaults = { groq: 'openai/gpt-oss-120b', gemini: 'gemini-3.5-flash-lite', openrouter: 'openrouter/free', cloudflare: '@cf/meta/llama-3.3-70b-instruct-fp8-fast' };
+      const m1 = $('#cmp-m1').value.trim() || defaults[p1] || state.selectedModel;
+      const m2 = $('#cmp-m2').value.trim() || defaults[p2] || state.selectedModel;
+      const resEl = $('#cmp-results');
+      resEl.innerHTML = '<p class="tiny muted" style="margin-top:10px">Running both models…</p>';
+      const data = await api('/api/chat/compare', {
+        method: 'POST',
+        body: JSON.stringify({ projectId: state.activeProject.id, prompt, targets: [{ provider: p1, model: m1 }, { provider: p2, model: m2 }] }),
+      });
+      resEl.innerHTML = `<div class="compare-grid">${(data.results || []).map(r => `
+        <div class="compare-col">
+          <div class="compare-col-head"><span>${escapeHtml(r.providerName || r.provider)} · ${escapeHtml(r.model)}</span><span class="tiny muted">${r.latencyMs ? `${r.latencyMs}ms` : ''}</span></div>
+          <div class="compare-body">${r.error ? `<span style="color:var(--red)">${escapeHtml(r.error)}</span>` : escapeHtml(r.reply || '')}</div>
+        </div>`).join('')}</div>`;
+    }
+  );
+  if (ready.length > 1) $('#cmp-p2').value = ready[1].id;
 }
 
 async function init() {
@@ -2546,6 +3256,26 @@ async function init() {
     $('#toggle-sidebar')?.setAttribute('aria-expanded', 'false');
   }
 
+  // Handle OAuth redirect query notices.
+  const urlParams = new URLSearchParams(window.location.search);
+  const authErr = urlParams.get('auth_error');
+  const linked = urlParams.get('linked');
+  if (authErr || linked) {
+    const cleanUrl = window.location.pathname;
+    window.history.replaceState({}, '', cleanUrl);
+    const messages = {
+      account_exists_link_required: 'An account with this email already exists. Sign in with your existing method and link this provider from Settings → Security.',
+      oauth_email_unverified: 'Your provider account does not have a verified email address.',
+      oauth_invalid_state: 'Sign-in session expired or was invalid. Please try again.',
+      oauth_expired: 'Sign-in took too long. Please try again.',
+      account_suspended: 'This account has been suspended.',
+      invite_only: 'This workspace is currently invite-only.',
+      oauth_already_linked_other: 'This provider account is already linked to a different AITHERIX user.',
+    };
+    if (authErr) toast(messages[authErr] || 'Could not complete sign-in. Please try again.', 'error');
+    if (linked) toast(`${linked === 'google' ? 'Google' : 'GitHub'} account linked.`);
+  }
+
   $('#toggle-password')?.addEventListener('click', () => {
     const inp = $('#login-password');
     const showing = inp.type === 'text';
@@ -2554,19 +3284,63 @@ async function init() {
     $('#toggle-password').setAttribute('aria-label', showing ? 'Show password' : 'Hide password');
   });
 
+  $$('.auth-tab').forEach(tab => tab.addEventListener('click', () => setAuthMode(tab.dataset.authMode)));
+  $('#auth-forgot-link')?.addEventListener('click', () => setAuthMode('forgot'));
+  $('#auth-legacy-toggle')?.addEventListener('click', () => setAuthMode('legacy'));
+  $('#auth-back-login')?.addEventListener('click', () => setAuthMode('login'));
+
   $('#login-form').addEventListener('submit', async event => {
     event.preventDefault();
-    $('#login-error').textContent = '';
+    const errEl = $('#login-error');
+    const infoEl = $('#login-info');
+    errEl.textContent = '';
+    infoEl.classList.add('hidden');
     const submitBtn = $('#login-submit');
-    setLoading(submitBtn, true, 'Unlocking…');
+    setLoading(submitBtn, true, 'Please wait…');
     try {
-      await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ password: $('#login-password').value }) });
+      const email = ($('#login-email')?.value || '').trim();
+      const name = ($('#login-name')?.value || '').trim();
+      const password = $('#login-password')?.value || '';
+      const code = ($('#login-code')?.value || '').trim();
+      const turnstileToken = state.turnstileToken || '';
+
+      if (state.authMode === 'legacy') {
+        const res = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ password }) });
+        state.user = res.user || null;
+      } else if (state.authMode === 'login') {
+        const res = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ email, password, turnstileToken }) });
+        state.user = res.user || null;
+      } else if (state.authMode === 'signup') {
+        const res = await api('/api/auth/register', { method: 'POST', body: JSON.stringify({ name, email, password, turnstileToken }) });
+        state.user = res.user || null;
+      } else if (state.authMode === 'otp') {
+        await api('/api/auth/otp/request', { method: 'POST', body: JSON.stringify({ email, purpose: 'login_otp', turnstileToken }) });
+        setAuthMode('otp_verify');
+        infoEl.textContent = 'Check your email for the 6-digit code.';
+        infoEl.classList.remove('hidden');
+        return;
+      } else if (state.authMode === 'otp_verify') {
+        const res = await api('/api/auth/otp/verify', { method: 'POST', body: JSON.stringify({ email, code, purpose: 'login_otp' }) });
+        state.user = res.user || null;
+      } else if (state.authMode === 'forgot') {
+        await api('/api/auth/password/forgot', { method: 'POST', body: JSON.stringify({ email, turnstileToken }) });
+        setAuthMode('reset');
+        infoEl.textContent = 'If an account exists, a reset code has been sent.';
+        infoEl.classList.remove('hidden');
+        return;
+      } else if (state.authMode === 'reset') {
+        const res = await api('/api/auth/password/reset', { method: 'POST', body: JSON.stringify({ email, code, password }) });
+        state.user = res.user || null;
+      }
+
       state.authenticated = true;
+      updateAccountUi();
       $('#login-screen').classList.add('hidden');
       $('#app').classList.remove('hidden');
       await startWorkspace();
     } catch (error) {
-      $('#login-error').textContent = error.message;
+      errEl.textContent = error.message;
+      resetTurnstileWidget();
     } finally {
       setLoading(submitBtn, false);
     }
@@ -2574,8 +3348,11 @@ async function init() {
 
   try {
     const auth = await api('/api/auth/status');
-    state.authRequired = auth.authRequired;
-    state.authenticated = auth.authenticated;
+    state.authConfig = auth;
+    state.authRequired = Boolean(auth.authRequired);
+    state.authenticated = Boolean(auth.authenticated);
+    state.user = auth.user || null;
+    updateAccountUi();
     $('#logout-button')?.classList.toggle('hidden', !auth.authRequired);
     if (auth.authRequired && !auth.authenticated) {
       showLoginScreen();
@@ -2632,6 +3409,32 @@ $('#effort-select').addEventListener('change', event => {
   state.effort = event.target.value;
   updateModelPickerLabel();
   saveModelPrefs();
+});
+$('#show-paid-models')?.addEventListener('change', async event => {
+  state.showPaidModels = event.target.checked;
+  await loadModels(state.selectedProvider, true);
+});
+$('#compare-button')?.addEventListener('click', () => showCompareModal().catch(err => toast(err.message, 'error')));
+$('#open-prompts-nav')?.addEventListener('click', () => showPromptsModal().catch(err => toast(err.message, 'error')));
+$('#global-search-btn')?.addEventListener('click', () => showGlobalSearchModal().catch(err => toast(err.message, 'error')));
+$('#autofill-memory')?.addEventListener('click', async () => {
+  if (!state.activeProject) return;
+  const btn = $('#autofill-memory');
+  setLoading(btn, true, 'Summarizing…');
+  try {
+    const data = await api(`/api/projects/${state.activeProject.id}/memory/autofill`, {
+      method: 'POST',
+      body: JSON.stringify({ conversationId: state.activeConversation?.id || null, provider: state.selectedProvider, model: state.selectedModel }),
+    });
+    if (data.memory) {
+      state.memory = data.memory;
+      fillMemoryForm();
+      state.memoryDirty = true;
+      setSaveStatus('dirty');
+      toast('Project Brain drafted from chat. Click Save to keep it.');
+    }
+  } catch (err) { toast(err.message, 'error'); }
+  finally { setLoading(btn, false); }
 });
 $('#auto-fallback').addEventListener('change', event => {
   state.autoFallback = event.target.checked;
@@ -2858,8 +3661,7 @@ document.addEventListener('keydown', event => {
   }
   if (mod && event.key.toLowerCase() === 'k') {
     event.preventDefault();
-    if (window.innerWidth <= 760) openMobileSidebar();
-    $('#chat-search')?.focus();
+    showGlobalSearchModal().catch(err => toast(err.message, 'error'));
   }
   if (event.altKey && event.key.toLowerCase() === 'n') {
     event.preventDefault();
@@ -3097,6 +3899,35 @@ document.addEventListener('click', async event => {
     }
     return;
   }
+  const editMsgBtn = event.target.closest('[data-edit-message]');
+  if (editMsgBtn && !state.sending) {
+    const msgId = editMsgBtn.dataset.editMessage;
+    const msg = state.messages.find(m => m.id === msgId);
+    if (!msg) return;
+    const currentText = String(msg.content || '').split(/\n\n\[Attached file:/)[0];
+    showModal(
+      'Edit message',
+      'Update this message and save it.',
+      `<div class="edit-msg-box"><textarea id="edit-msg-textarea">${escapeHtml(currentText)}</textarea></div>`,
+      'Save & resend',
+      async close => {
+        const nextText = ($('#edit-msg-textarea')?.value || '').trim();
+        if (!nextText) { toast('Message cannot be empty.', 'error'); return; }
+        close();
+        if (state.activeConversation?.id) {
+          try {
+            await api(`/api/conversations/${state.activeConversation.id}/messages/${msgId}`, {
+              method: 'PATCH', body: JSON.stringify({ content: nextText }),
+            });
+          } catch (err) { toast(err.message, 'error'); return; }
+        }
+        msg.content = nextText;
+        renderMessages();
+        toast('Message updated.');
+      }
+    );
+    return;
+  }
   const readMessage = event.target.closest('[data-read-message]');
   if (readMessage) { toggleReadAloud(readMessage.dataset.readMessage); return; }
   const regen = event.target.closest('[data-regenerate-message]');
@@ -3107,18 +3938,19 @@ document.addEventListener('click', async event => {
     if (prevUser) {
       const prompt = String(prevUser.content || '').split(/\n\n\[Attached file:/)[0].trim();
       if (prompt) {
-        // Delete previous assistant + user turn in D1 so Regenerate replaces cleanly without duplicates.
-        if (state.activeConversation?.id) {
+        // Keep the old turn intact until the new reply succeeds, then remove the replaced pair.
+        await sendMessage(prompt, { skipUserPersistUi: true });
+        const lastMsg = state.messages[state.messages.length - 1];
+        if (lastMsg?.role === 'assistant' && !lastMsg.errorCard && state.activeConversation?.id) {
           if (targetId && !targetId.startsWith('pending-')) {
             try { await api(`/api/conversations/${state.activeConversation.id}/messages/${targetId}`, { method: 'DELETE' }); } catch { /* ignore */ }
           }
           if (prevUser.id && !prevUser.id.startsWith('pending-')) {
             try { await api(`/api/conversations/${state.activeConversation.id}/messages/${prevUser.id}`, { method: 'DELETE' }); } catch { /* ignore */ }
           }
+          state.messages = state.messages.filter(m => m.id !== targetId && m.id !== prevUser.id);
+          renderMessages();
         }
-        state.messages = state.messages.filter(m => m.id !== targetId && m.id !== prevUser.id);
-        renderMessages();
-        sendMessage(prompt);
       }
     }
   }

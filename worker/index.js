@@ -1,60 +1,24 @@
-const SECURITY_HEADERS = {
-  'x-content-type-options': 'nosniff',
-  'referrer-policy': 'strict-origin-when-cross-origin',
-  'x-frame-options': 'DENY',
-};
-const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...SECURITY_HEADERS };
-const VALID_EFFORTS = new Set(['minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
-const VALID_PROVIDERS = new Set(['gemini', 'groq', 'openrouter', 'cloudflare', 'custom']);
-const BUILTIN_PROVIDERS = ['groq', 'gemini', 'openrouter', 'cloudflare'];
-
-const DEFAULT_MODELS = {
-  gemini: [
-    { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', efforts: ['low', 'medium', 'high'], defaultEffort: 'medium', capabilities: { vision: true, imageGen: false, reasoning: true, code: true }, kind: 'chat' },
-    { id: 'gemini-2.5-flash-lite', name: 'Gemini 2.5 Flash-Lite', efforts: ['low', 'medium', 'high'], defaultEffort: 'low', capabilities: { vision: true, imageGen: false, reasoning: true, code: true }, kind: 'chat' },
-    { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro', efforts: ['low', 'medium', 'high'], defaultEffort: 'medium', capabilities: { vision: true, imageGen: false, reasoning: true, code: true }, kind: 'chat' },
-    { id: 'gemini-2.5-flash-image', name: 'Gemini 2.5 Flash Image', efforts: [], defaultEffort: 'auto', capabilities: { vision: true, imageGen: true, reasoning: false, code: false }, kind: 'image' },
-    { id: 'gemini-3.5-flash', name: 'Gemini 3.5 Flash', efforts: ['minimal', 'low', 'medium', 'high'], defaultEffort: 'medium', capabilities: { vision: true, imageGen: false, reasoning: true, code: true }, kind: 'chat' },
-  ],
-  groq: [
-    { id: 'openai/gpt-oss-120b', name: 'GPT-OSS 120B', efforts: ['low', 'medium', 'high'], defaultEffort: 'medium', capabilities: { vision: false, imageGen: false, reasoning: true, code: true }, kind: 'chat', maxTokens: 4096 },
-    { id: 'openai/gpt-oss-20b', name: 'GPT-OSS 20B', efforts: ['low', 'medium', 'high'], defaultEffort: 'medium', capabilities: { vision: false, imageGen: false, reasoning: true, code: true }, kind: 'chat', maxTokens: 3072 },
-    { id: 'llama-3.3-70b-versatile', name: 'Llama 3.3 70B', efforts: [], defaultEffort: 'auto', capabilities: { vision: false, imageGen: false, reasoning: false, code: true }, kind: 'chat', maxTokens: 4096 },
-    { id: 'llama-3.1-8b-instant', name: 'Llama 3.1 8B Instant', efforts: [], defaultEffort: 'auto', capabilities: { vision: false, imageGen: false, reasoning: false, code: true }, kind: 'chat', maxTokens: 2048 },
-    { id: 'meta-llama/llama-4-scout-17b-16e-instruct', name: 'Llama 4 Scout Vision', efforts: [], defaultEffort: 'auto', capabilities: { vision: true, imageGen: false, reasoning: false, code: true }, kind: 'chat', maxTokens: 4096 },
-    { id: 'qwen/qwen3.8-27b', name: 'Qwen 3.8 27B Vision', efforts: ['low', 'medium', 'high'], defaultEffort: 'medium', capabilities: { vision: true, imageGen: false, reasoning: true, code: true }, kind: 'chat', maxTokens: 4096 },
-  ],
-  openrouter: [
-    { id: 'openrouter/free', name: 'OpenRouter Free Router', efforts: [], defaultEffort: 'auto', capabilities: { vision: false, imageGen: false, reasoning: false, code: true }, kind: 'chat' },
-    { id: 'meta-llama/llama-4-scout:free', name: 'Llama 4 Scout (Free Vision)', efforts: [], defaultEffort: 'auto', capabilities: { vision: true, imageGen: false, reasoning: false, code: true }, kind: 'chat' },
-    { id: 'google/gemma-3-27b-it:free', name: 'Gemma 3 27B (Free Vision)', efforts: [], defaultEffort: 'auto', capabilities: { vision: true, imageGen: false, reasoning: false, code: true }, kind: 'chat' },
-    { id: 'qwen/qwen2.5-vl-32b-instruct:free', name: 'Qwen 2.5 VL 32B (Free Vision)', efforts: [], defaultEffort: 'auto', capabilities: { vision: true, imageGen: false, reasoning: false, code: true }, kind: 'chat' },
-  ],
-  cloudflare: [
-    { id: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', name: 'Llama 3.3 70B Fast', efforts: [], defaultEffort: 'auto', capabilities: { vision: false, imageGen: false, reasoning: false, code: true }, kind: 'chat' },
-    { id: '@cf/mistralai/mistral-small-3.1-24b-instruct', name: 'Mistral Small 3.1 24B Vision', efforts: [], defaultEffort: 'auto', capabilities: { vision: true, imageGen: false, reasoning: false, code: true }, kind: 'chat' },
-    { id: '@cf/meta/llama-3.2-11b-vision-instruct', name: 'Llama 3.2 11B Vision', efforts: [], defaultEffort: 'auto', capabilities: { vision: true, imageGen: false, reasoning: false, code: false }, kind: 'chat' },
-    { id: '@cf/qwen/qwen2.5-coder-32b-instruct', name: 'Qwen 2.5 Coder 32B', efforts: [], defaultEffort: 'auto', capabilities: { vision: false, imageGen: false, reasoning: false, code: true }, kind: 'chat' },
-    { id: '@cf/meta/llama-3.1-8b-instruct-fast', name: 'Llama 3.1 8B Fast', efforts: [], defaultEffort: 'auto', capabilities: { vision: false, imageGen: false, reasoning: false, code: false }, kind: 'chat' },
-    { id: '@cf/black-forest-labs/flux-1-schnell', name: 'FLUX.1 Schnell (Image)', efforts: [], defaultEffort: 'auto', capabilities: { vision: false, imageGen: true, reasoning: false, code: false }, kind: 'image' },
-    { id: '@cf/stabilityai/stable-diffusion-xl-base-1.0', name: 'SDXL Base 1.0 (Image)', efforts: [], defaultEffort: 'auto', capabilities: { vision: false, imageGen: true, reasoning: false, code: false }, kind: 'image' },
-  ],
-  custom: [],
-};
-
-const PROVIDER_LABELS = {
-  gemini: 'Google Gemini',
-  groq: 'Groq',
-  openrouter: 'OpenRouter',
-  cloudflare: 'Cloudflare Workers AI',
-  custom: 'Custom API',
-};
+import {
+  SECURITY_HEADERS, VALID_EFFORTS, VALID_PROVIDERS, VAULT_PROVIDERS, BUILTIN_PROVIDERS,
+  PROVIDER_LABELS, now, id, json, textResponse, readJson,
+  safeName, contentDisposition, withSecurityHeaders, isSameOrigin, isSafeCustomBaseUrl,
+  isTextLike, isRasterImageAttachment, normalizeImageDataUrl, decodeBase64ToBytes,
+} from './utils.js';
+import { encryptApiKey, decryptApiKey } from './crypto.js';
+import {
+  getAuthSession, handleAuthRoute, hasMultiUserSchema, ensureOwnerAccount,
+  clearSessionCookie, sanitizeUser,
+} from './auth.js';
+import {
+  DEFAULT_MODELS, inferModelCapabilities, getMaxTokens, normalizeModelEntry,
+  getBestVisionModel, getDefaultChatModel, getProviderBaseUrl, getProviderLabel,
+  trimHistoryForBudget, fetchLiveModels,
+} from './models.js';
 
 const MAX_FILE_VERSIONS = 20;
 const MAX_PROJECT_CHECKPOINTS = 20;
-const LOGIN_WINDOW_MS = 10 * 60 * 1000;
-const LOGIN_MAX_FAILURES = 10;
 const KV_MAX_FILE_BYTES = 24 * 1024 * 1024;
+const DEFAULT_DAILY_SERVER_CHAT_LIMIT = 15;
 const dbHasFallbackColumn = new WeakMap();
 
 class ProviderError extends Error {
@@ -65,164 +29,39 @@ class ProviderError extends Error {
   }
 }
 
-// Helpers & auth
-const now = () => new Date().toISOString();
-const id = () => crypto.randomUUID();
-const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), { status, headers: { ...JSON_HEADERS, ...headers } });
-const textResponse = (body, status = 200, headers = {}) => new Response(body, { status, headers });
-const readJson = async (request) => { try { return await request.json(); } catch { return {}; } };
-const encode64 = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
-const decode64 = (value) => Uint8Array.from(atob(value.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
-
-function decodeBase64ToBytes(b64) {
-  const clean = String(b64 || '').replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '');
-  const bin = atob(clean);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return bytes;
-}
-
-async function getClientKey(request) {
-  const address = request.headers.get('CF-Connecting-IP') || 'local';
-  const bytes = new TextEncoder().encode(address);
-  const digest = await crypto.subtle.digest('SHA-256', bytes);
-  return encode64(digest);
-}
-async function getLoginRateLimit(request, env) {
-  if (!env.DB) throw new Error('The D1 database is not available for login protection.');
-  const key = await getClientKey(request);
-  const row = await env.DB.prepare('SELECT failures, window_started_at, blocked_until FROM login_rate_limits WHERE key_hash = ?').bind(key).first();
-  await env.DB.prepare('DELETE FROM login_rate_limits WHERE updated_at < ?').bind(Date.now() - 24 * 60 * 60 * 1000).run();
-  const currentTime = Date.now();
-  if (!row) return { key, blocked: false, failures: 0 };
-  if (Number(row.blocked_until || 0) > currentTime) return { key, blocked: true, failures: Number(row.failures || 0) };
-  if (currentTime - Number(row.window_started_at || 0) >= LOGIN_WINDOW_MS) {
-    await env.DB.prepare('DELETE FROM login_rate_limits WHERE key_hash = ?').bind(key).run();
-    return { key, blocked: false, failures: 0 };
-  }
-  return { key, blocked: Number(row.failures || 0) >= LOGIN_MAX_FAILURES, failures: Number(row.failures || 0) };
-}
-async function recordLoginFailure(key, env) {
-  const currentTime = Date.now();
-  await env.DB.prepare(`
-    INSERT INTO login_rate_limits (key_hash, failures, window_started_at, blocked_until, updated_at)
-    VALUES (?, 1, ?, 0, ?)
-    ON CONFLICT(key_hash) DO UPDATE SET
-      failures = CASE WHEN ? - window_started_at >= ? THEN 1 ELSE failures + 1 END,
-      window_started_at = CASE WHEN ? - window_started_at >= ? THEN ? ELSE window_started_at END,
-      blocked_until = CASE
-        WHEN ? - window_started_at >= ? THEN 0
-        WHEN failures + 1 >= ? THEN ?
-        ELSE blocked_until
-      END,
-      updated_at = ?
-  `).bind(
-    key, currentTime, currentTime,
-    currentTime, LOGIN_WINDOW_MS,
-    currentTime, LOGIN_WINDOW_MS, currentTime,
-    currentTime, LOGIN_WINDOW_MS, LOGIN_MAX_FAILURES, currentTime + LOGIN_WINDOW_MS,
-    currentTime
-  ).run();
-  const row = await env.DB.prepare('SELECT failures, blocked_until FROM login_rate_limits WHERE key_hash = ?').bind(key).first();
-  return Number(row?.failures || 0);
-}
-async function clearLoginFailures(key, env) {
-  await env.DB.prepare('DELETE FROM login_rate_limits WHERE key_hash = ?').bind(key).run();
-}
-function isSameOrigin(request) {
-  const origin = request.headers.get('Origin');
-  const fetchSite = request.headers.get('Sec-Fetch-Site');
-  if (fetchSite && !['same-origin', 'none'].includes(fetchSite)) return false;
-  if (!origin) return true;
-  try { return new URL(origin).origin === new URL(request.url).origin; } catch { return false; }
-}
-async function sign(value, secret) {
-  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  return encode64(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(value)));
-}
-async function verify(value, signature, secret) {
-  const expected = await sign(value, secret);
-  if (expected.length !== signature.length) return false;
-  let diff = 0;
-  for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ signature.charCodeAt(i);
-  return diff === 0;
-}
-function getCookie(request, name) {
-  const cookie = request.headers.get('Cookie') || '';
-  const part = cookie.split(';').map(v => v.trim()).find(v => v.startsWith(`${name}=`));
-  return part ? part.slice(name.length + 1) : '';
-}
-async function authenticated(request, env) {
-  if (!env.APP_PASSWORD) return true;
-  if (!env.SESSION_SECRET) return false;
-  const token = getCookie(request, 'maw_session');
-  if (!token) return false;
-  const [payload, signature] = token.split('.');
-  if (!payload || !signature || !(await verify(payload, signature, env.SESSION_SECRET))) return false;
-  try { return JSON.parse(new TextDecoder().decode(decode64(payload))).exp > Date.now(); } catch { return false; }
-}
-async function login(request, env) {
-  const body = await readJson(request);
-  if (!env.APP_PASSWORD) return json({ ok: true, authRequired: false, message: 'Password protection is not configured.' });
-  if (!env.SESSION_SECRET) return json({ error: 'SESSION_SECRET is missing. Configure it before enabling password login.' }, 500);
-  let rateLimit;
-  try {
-    rateLimit = await getLoginRateLimit(request, env);
-  } catch {
-    return json({ error: 'Login protection is unavailable because the rate-limit database is not ready. Apply the latest D1 migrations and try again.' }, 503);
-  }
-  if (rateLimit.blocked) return json({ error: 'Too many failed login attempts. Please wait 10 minutes before trying again.' }, 429);
-  const supplied = new TextEncoder().encode(String(body.password || ''));
-  const expected = new TextEncoder().encode(env.APP_PASSWORD);
-  let diff = supplied.length ^ expected.length;
-  const max = Math.max(supplied.length, expected.length);
-  for (let i = 0; i < max; i++) diff |= (supplied[i] || 0) ^ (expected[i] || 0);
-  if (diff !== 0) {
-    const failures = await recordLoginFailure(rateLimit.key, env);
-    return failures >= LOGIN_MAX_FAILURES
-      ? json({ error: 'Too many failed login attempts. Please wait 10 minutes before trying again.' }, 429)
-      : json({ error: 'Incorrect password.' }, 401);
-  }
-  await clearLoginFailures(rateLimit.key, env);
-  const payload = encode64(new TextEncoder().encode(JSON.stringify({ exp: Date.now() + 1000 * 60 * 60 * 24 * 14 })));
-  const signature = await sign(payload, env.SESSION_SECRET);
-  const secure = new URL(request.url).protocol === 'https:' ? '; Secure' : '';
-  return json({ ok: true, authRequired: true }, 200, { 'set-cookie': `maw_session=${payload}.${signature}; HttpOnly; Path=/; SameSite=Lax; Max-Age=1209600${secure}` });
-}
-
 function requireDb(env) {
-  if (!env.DB || !env.FILE_KV) throw new Error('D1 or Workers KV file storage is not configured. Follow SETUP.md and bind FILE_KV in wrangler.jsonc.');
-}
-function safeName(name) {
-  return String(name || 'file').replace(/[\\/"';\r\n\0-\x1f]/g, '_').replace(/\.\./g, '_').trim().slice(0, 140) || 'file';
-}
-function contentDisposition(name) {
-  const safe = safeName(name);
-  return `attachment; filename="${safe}"; filename*=UTF-8''${encodeURIComponent(safe)}`;
-}
-function withSecurityHeaders(response) {
-  const headers = new Headers(response.headers);
-  for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
-    if (!headers.has(k)) headers.set(k, v);
+  if (!env.DB || !env.FILE_KV) {
+    throw new Error('D1 or Workers KV file storage is not configured. Follow SETUP.md and bind FILE_KV in wrangler.jsonc.');
   }
-  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
-function isTextLike(name, contentType) {
-  return /^(text\/|application\/(json|xml|javascript|x-sh|sql))/.test(contentType || '') || /\.(txt|md|markdown|json|csv|tsv|html?|css|js|jsx|ts|tsx|mjs|cjs|py|java|c|cpp|h|hpp|cs|go|rs|php|rb|sh|sql|yaml|yml|toml|ini|xml|svg|env|gitignore|log)$/i.test(name || '');
+
+function isOwnerOrAdmin(user) {
+  return user?.role === 'owner' || user?.role === 'admin';
 }
-function isRasterImageAttachment(file) {
-  if (!file?.dataUrl) return false;
-  const type = String(file.type || '').toLowerCase();
-  if (type === 'image/svg+xml') return false;
-  return /^image\/(png|jpeg|jpg|webp|gif)$/i.test(type) || /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(file.dataUrl);
+
+function getDailyServerLimit(env, user) {
+  if (isOwnerOrAdmin(user)) return Infinity;
+  const configured = Number(env.DAILY_SERVER_CHAT_LIMIT || DEFAULT_DAILY_SERVER_CHAT_LIMIT);
+  return Number.isFinite(configured) && configured >= 0 ? configured : DEFAULT_DAILY_SERVER_CHAT_LIMIT;
 }
-function normalizeImageDataUrl(file) {
-  const raw = String(file?.dataUrl || '');
-  const match = raw.match(/^data:([^;]+);base64,(.+)$/);
-  if (!match) return null;
-  let mime = match[1].toLowerCase();
-  if (mime === 'image/jpg') mime = 'image/jpeg';
-  return { mime, data: match[2], dataUrl: `data:${mime};base64,${match[2]}` };
+
+async function countTodayServerRequests(env, userId) {
+  if (!(await hasMultiUserSchema(env)) || !userId) return 0;
+  const dayStart = new Date();
+  dayStart.setUTCHours(0, 0, 0, 0);
+  const row = await env.DB.prepare(
+    "SELECT COUNT(*) AS count FROM usage_events WHERE user_id = ? AND key_source = 'server' AND status = 'ok' AND created_at >= ?"
+  ).bind(userId, dayStart.toISOString()).first();
+  return Number(row?.count || 0);
+}
+
+async function recordUsageEvent(env, { userId, provider, model, feature = 'chat', keySource = 'server', status = 'ok', latencyMs = 0 }) {
+  if (!(await hasMultiUserSchema(env)) || !userId) return;
+  try {
+    await env.DB.prepare(
+      'INSERT INTO usage_events (id, user_id, provider, model, feature, key_source, status, latency_ms, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).bind(id(), userId, provider, model, feature, keySource, status, Math.max(0, Math.round(latencyMs)), now()).run();
+  } catch { /* non-fatal */ }
 }
 
 async function hasFallbackColumn(env) {
@@ -239,82 +78,198 @@ async function hasFallbackColumn(env) {
   return found;
 }
 
-// KV file storage
+// KV storage with reference counting so checkpoints don't duplicate file blobs.
 function toFileBytes(value) {
   if (typeof value === 'string') return new TextEncoder().encode(value);
   if (value instanceof ArrayBuffer) return new Uint8Array(value);
   if (ArrayBuffer.isView(value)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
   return new Uint8Array();
 }
+
 async function putStoredFile(env, key, value, contentType = 'application/octet-stream') {
-  if (!env.FILE_KV) throw new Error('Workers KV file storage is not configured. Create the FILE_KV namespace and add it to wrangler.jsonc.');
+  if (!env.FILE_KV) throw new Error('Workers KV file storage is not configured.');
   const bytes = value instanceof ReadableStream
     ? new Uint8Array(await new Response(value).arrayBuffer())
     : toFileBytes(value);
   if (bytes.byteLength > KV_MAX_FILE_BYTES) throw new Error('This file exceeds the safe Workers KV file size limit.');
-  const copy = bytes.slice();
-  await env.FILE_KV.put(key, copy.buffer, { metadata: { contentType } });
+  await env.FILE_KV.put(key, bytes.slice().buffer, { metadata: { contentType } });
 }
+
 async function getStoredFile(env, key) {
-  if (!env.FILE_KV) throw new Error('Workers KV file storage is not configured. Create the FILE_KV namespace and add it to wrangler.jsonc.');
+  if (!env.FILE_KV) throw new Error('Workers KV file storage is not configured.');
   const result = await env.FILE_KV.getWithMetadata(key, 'arrayBuffer');
   if (!result || result.value == null) return null;
   const bytes = new Uint8Array(result.value);
   return {
     body: bytes,
     async text() { return new TextDecoder().decode(bytes); },
-    async arrayBuffer() { return bytes.slice().buffer; }
+    async arrayBuffer() { return bytes.slice().buffer; },
   };
 }
+
 async function deleteStoredFile(env, key) {
   if (key && env.FILE_KV) await env.FILE_KV.delete(key);
 }
+
+async function isKvKeyReferenced(env, key, projectId = null) {
+  if (!key) return false;
+  const fileRef = await env.DB.prepare('SELECT id FROM files WHERE r2_key = ? LIMIT 1').bind(key).first();
+  if (fileRef) return true;
+  const verRef = await env.DB.prepare('SELECT id FROM file_versions WHERE r2_key = ? LIMIT 1').bind(key).first();
+  if (verRef) return true;
+  const cpRows = projectId
+    ? await env.DB.prepare('SELECT state_json FROM checkpoints WHERE project_id = ?').bind(projectId).all()
+    : await env.DB.prepare('SELECT state_json FROM checkpoints').bind().all();
+  for (const row of cpRows.results || []) {
+    if (String(row.state_json || '').includes(key)) return true;
+  }
+  return false;
+}
+
+async function deleteKvIfUnused(env, key, projectId = null) {
+  if (!key) return;
+  if (!(await isKvKeyReferenced(env, key, projectId))) {
+    await deleteStoredFile(env, key);
+  }
+}
+
 function newFileKey(projectId, fileId, action = 'content') {
   return `projects/${projectId}/${fileId}/${action}-${id()}`;
 }
-async function pruneFileVersions(env, fileId) {
+
+async function pruneFileVersions(env, fileId, projectId = null) {
   const rows = await env.DB.prepare('SELECT id, r2_key FROM file_versions WHERE file_id = ? ORDER BY created_at DESC, rowid DESC').bind(fileId).all();
   const stale = (rows.results || []).slice(MAX_FILE_VERSIONS);
   for (const version of stale) {
-    await deleteStoredFile(env, version.r2_key);
     await env.DB.prepare('DELETE FROM file_versions WHERE id = ?').bind(version.id).run();
+    await deleteKvIfUnused(env, version.r2_key, projectId);
   }
 }
+
 async function deleteCheckpointFiles(env, checkpoint) {
   let snapshot;
   try { snapshot = JSON.parse(checkpoint.state_json || '{}'); } catch { snapshot = {}; }
   const savedFiles = Array.isArray(snapshot.files) ? snapshot.files : [];
   for (const file of savedFiles) {
-    if (file?.snapshotKey) await deleteStoredFile(env, file.snapshotKey);
+    const refKey = file?.snapshotKey || file?.r2_key;
+    if (refKey) await deleteKvIfUnused(env, refKey, checkpoint.project_id);
   }
 }
+
 async function pruneProjectCheckpoints(env, projectId) {
   const rows = await env.DB.prepare('SELECT * FROM checkpoints WHERE project_id = ? ORDER BY created_at DESC, rowid DESC').bind(projectId).all();
   for (const checkpoint of (rows.results || []).slice(MAX_PROJECT_CHECKPOINTS)) {
-    await deleteCheckpointFiles(env, checkpoint);
     await env.DB.prepare('DELETE FROM checkpoints WHERE id = ?').bind(checkpoint.id).run();
+    await deleteCheckpointFiles(env, checkpoint);
   }
 }
-async function getProject(env, projectId) {
+
+// Scoped ownership helpers.
+async function getProjectForUser(env, projectId, user) {
+  if (!projectId) return null;
+  if (await hasMultiUserSchema(env)) {
+    return env.DB.prepare('SELECT * FROM projects WHERE id = ? AND user_id = ?').bind(projectId, user.id).first();
+  }
   return env.DB.prepare('SELECT * FROM projects WHERE id = ?').bind(projectId).first();
 }
 
-// User-provided API keys (BYOK)
-function isSafeCustomBaseUrl(rawUrl) {
-  try {
-    const parsed = new URL(String(rawUrl || '').trim());
-    if (parsed.protocol !== 'https:') return false;
-    const host = parsed.hostname.toLowerCase();
-    if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) return false;
-    if (/^(127\.|10\.|192\.168\.|169\.254\.|0\.)/.test(host)) return false;
-    if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(host)) return false;
-    if (host.startsWith('[') && (host === '[::1]' || /^\[(fc|fd|fe80)/i.test(host))) return false;
-    return true;
-  } catch {
-    return false;
+async function getConversationForUser(env, conversationId, user) {
+  if (!conversationId) return null;
+  if (await hasMultiUserSchema(env)) {
+    return env.DB.prepare(`
+      SELECT c.* FROM conversations c
+      JOIN projects p ON p.id = c.project_id
+      WHERE c.id = ? AND p.user_id = ?
+    `).bind(conversationId, user.id).first();
   }
+  return env.DB.prepare('SELECT * FROM conversations WHERE id = ?').bind(conversationId).first();
 }
 
+async function getFileForUser(env, fileId, user) {
+  if (!fileId) return null;
+  if (await hasMultiUserSchema(env)) {
+    return env.DB.prepare(`
+      SELECT f.* FROM files f
+      JOIN projects p ON p.id = f.project_id
+      WHERE f.id = ? AND p.user_id = ?
+    `).bind(fileId, user.id).first();
+  }
+  return env.DB.prepare('SELECT * FROM files WHERE id = ?').bind(fileId).first();
+}
+
+// User settings & custom models.
+async function getUserSettings(env, userId) {
+  const defaults = {
+    preferred_provider: 'groq',
+    preferred_model: 'openai/gpt-oss-120b',
+    effort: 'auto',
+    auto_fallback: 1,
+    zero_cost_mode: 1,
+    system_instructions: '',
+    theme: 'dark',
+  };
+  if (!(await hasMultiUserSchema(env)) || !userId) return defaults;
+  const row = await env.DB.prepare('SELECT * FROM user_settings WHERE user_id = ?').bind(userId).first();
+  return row ? { ...defaults, ...row } : defaults;
+}
+
+async function getCustomModelsForUser(env, userId) {
+  if (!(await hasMultiUserSchema(env)) || !userId) return [];
+  const rows = await env.DB.prepare(
+    'SELECT * FROM custom_models WHERE (user_id = ? OR user_id IS NULL) ORDER BY created_at DESC'
+  ).bind(userId).all();
+  return rows.results || [];
+}
+
+async function getModelOverridesForUser(env, userId) {
+  if (!(await hasMultiUserSchema(env)) || !userId) return [];
+  const rows = await env.DB.prepare(
+    'SELECT * FROM model_overrides WHERE user_id = ? OR user_id IS NULL'
+  ).bind(userId).all();
+  return rows.results || [];
+}
+
+// Encrypted API Key Vault (AES-256-GCM in D1).
+async function listVaultEntries(env, userId, { includeDecrypted = false } = {}) {
+  if (!(await hasMultiUserSchema(env)) || !userId) return [];
+  const rows = await env.DB.prepare(
+    'SELECT * FROM api_key_vault WHERE user_id = ? ORDER BY prefer DESC, updated_at DESC'
+  ).bind(userId).all();
+  const out = [];
+  for (const row of rows.results || []) {
+    let models = [];
+    try { models = JSON.parse(row.models_json || '[]'); } catch { models = []; }
+    const item = {
+      id: row.id,
+      provider: row.provider,
+      label: row.label || PROVIDER_LABELS[row.provider] || row.provider,
+      baseUrl: row.base_url || '',
+      defaultModel: row.default_model || '',
+      models,
+      vision: Boolean(row.vision),
+      last4: row.last4 || '••••',
+      prefer: Boolean(row.prefer),
+      isPaid: Boolean(row.is_paid),
+      enabled: Boolean(row.enabled),
+      status: row.status || 'saved',
+      lastValidatedAt: row.last_validated_at || null,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+    if (includeDecrypted) {
+      try {
+        const aad = `${row.user_id}:${row.provider}:${row.id}`;
+        item.key = await decryptApiKey(env, row.encrypted_key, row.iv, aad);
+      } catch {
+        continue;
+      }
+    }
+    out.push(item);
+  }
+  return out;
+}
+
+// Legacy header BYOK support (optional fallback for API clients / older sessions).
 function normalizeByokKeys(raw) {
   if (!raw || typeof raw !== 'object') return {};
   const out = {};
@@ -357,308 +312,197 @@ function getServerKey(env, provider) {
   return '';
 }
 
-function getCredentialOptions(env, provider, byokKeys = {}) {
+function getCredentialOptions(env, provider, { byokKeys = {}, vaultEntries = [], vaultKeyId = null, allowServerKeys = true } = {}) {
   if (provider === 'cloudflare') {
-    return env.AI ? [{ source: 'server', key: null }] : [];
+    return env.AI && allowServerKeys ? [{ source: 'server', key: null, isPaid: false }] : [];
   }
-  if (provider === 'custom') {
-    return byokKeys.custom ? [{ source: 'byok', key: byokKeys.custom.key, custom: byokKeys.custom }] : [];
-  }
-  const serverKey = getServerKey(env, provider);
-  const userEntry = byokKeys[provider];
-  const userKey = userEntry?.key || '';
+
   const options = [];
-  if (userEntry?.prefer && userKey) {
-    options.push({ source: 'byok', key: userKey });
-    if (serverKey && serverKey !== userKey) options.push({ source: 'server', key: serverKey });
-  } else {
-    if (serverKey) options.push({ source: 'server', key: serverKey });
-    if (userKey && userKey !== serverKey) options.push({ source: 'byok', key: userKey });
+  const matchingVault = vaultEntries.filter(v => v.enabled && v.provider === provider && (!vaultKeyId || v.id === vaultKeyId));
+  const preferredVault = matchingVault.filter(v => v.prefer);
+  const fallbackVault = matchingVault.filter(v => !v.prefer);
+
+  const pushVault = v => {
+    options.push({
+      source: 'byok',
+      key: v.key,
+      vaultKeyId: v.id,
+      isPaid: Boolean(v.isPaid),
+      custom: v.baseUrl ? { baseUrl: v.baseUrl, label: v.label, model: v.defaultModel, vision: v.vision } : null,
+      label: v.label,
+    });
+  };
+
+  for (const v of preferredVault) pushVault(v);
+
+  const headerEntry = byokKeys[provider];
+  if (provider === 'custom' && headerEntry) {
+    options.push({ source: 'byok', key: headerEntry.key, custom: headerEntry, isPaid: true });
+  } else if (headerEntry?.prefer && headerEntry?.key) {
+    options.push({ source: 'byok', key: headerEntry.key, isPaid: false });
+  }
+
+  const serverKey = allowServerKeys ? getServerKey(env, provider) : '';
+  if (serverKey) options.push({ source: 'server', key: serverKey, isPaid: false });
+
+  for (const v of fallbackVault) pushVault(v);
+  if (provider !== 'custom' && headerEntry && !headerEntry.prefer && headerEntry.key) {
+    options.push({ source: 'byok', key: headerEntry.key, isPaid: false });
   }
   return options;
 }
 
-function providerLabelFor(provider, byokKeys = {}) {
-  if (provider === 'custom' && byokKeys?.custom?.label) return byokKeys.custom.label;
+function providerLabelFor(provider, byokKeys = {}, vaultEntries = []) {
+  const v = vaultEntries.find(item => item.provider === provider && item.label);
+  if (provider === 'custom') return v?.label || byokKeys?.custom?.label || 'Custom API';
   return PROVIDER_LABELS[provider] || provider;
 }
 
-function getProviderStatus(env, byokKeys = {}) {
-  const list = [
-    { id: 'groq', name: PROVIDER_LABELS.groq, type: 'api' },
-    { id: 'gemini', name: PROVIDER_LABELS.gemini, type: 'api' },
-    { id: 'openrouter', name: PROVIDER_LABELS.openrouter, type: 'api' },
-    { id: 'cloudflare', name: PROVIDER_LABELS.cloudflare, type: 'binding' },
-  ].map(p => {
-    const serverConfigured = p.id === 'cloudflare' ? Boolean(env.AI) : Boolean(getServerKey(env, p.id));
-    const byokConfigured = Boolean(byokKeys[p.id]?.key);
-    const byokPreferred = Boolean(byokKeys[p.id]?.prefer && byokConfigured);
+function getProviderStatus(env, { byokKeys = {}, vaultEntries = [], allowServerKeys = true } = {}) {
+  const base = ['groq', 'gemini', 'openrouter', 'cloudflare'].map(pid => {
+    const serverConfigured = allowServerKeys && (pid === 'cloudflare' ? Boolean(env.AI) : Boolean(getServerKey(env, pid)));
+    const vaultMatches = vaultEntries.filter(v => v.enabled && v.provider === pid);
+    const byokConfigured = vaultMatches.length > 0 || Boolean(byokKeys[pid]?.key);
+    const byokPreferred = vaultMatches.some(v => v.prefer) || Boolean(byokKeys[pid]?.prefer && byokKeys[pid]?.key);
     return {
-      ...p,
+      id: pid,
+      name: PROVIDER_LABELS[pid],
+      type: pid === 'cloudflare' ? 'binding' : 'api',
       serverConfigured,
       byokConfigured,
       byokPreferred,
+      vaultCount: vaultMatches.length,
       configured: serverConfigured || byokConfigured,
     };
   });
-  if (byokKeys.custom) {
-    list.push({
-      id: 'custom',
-      name: byokKeys.custom.label || 'Custom API',
+
+  // Include any additional saved vault providers (OpenAI, DeepSeek, Mistral, Custom, etc.).
+  const extraProviders = new Set();
+  for (const v of vaultEntries) {
+    if (v.enabled && !BUILTIN_PROVIDERS.includes(v.provider)) extraProviders.add(v.provider);
+  }
+  if (byokKeys.custom) extraProviders.add('custom');
+
+  for (const pid of extraProviders) {
+    const vaultMatches = vaultEntries.filter(v => v.enabled && v.provider === pid);
+    const first = vaultMatches[0];
+    base.push({
+      id: pid,
+      name: pid === 'custom' && (first?.label || byokKeys.custom?.label) ? (first?.label || byokKeys.custom?.label) : (PROVIDER_LABELS[pid] || pid),
       type: 'custom',
       serverConfigured: false,
       byokConfigured: true,
       byokPreferred: true,
+      vaultCount: vaultMatches.length,
       configured: true,
     });
   }
-  return list;
+  return base;
 }
 
-// Model catalog and limits
-function inferModelCapabilities(provider, modelId, meta = {}) {
-  const idLower = String(modelId || '').toLowerCase();
-  const inputMods = Array.isArray(meta?.architecture?.input_modalities) ? meta.architecture.input_modalities : [];
-  const outputMods = Array.isArray(meta?.architecture?.output_modalities) ? meta.architecture.output_modalities : [];
+async function getModelsForUser(provider, env, user, { byokKeys = {}, vaultEntries = [], includePaid = false } = {}) {
+  const customRows = await getCustomModelsForUser(env, user?.id);
+  const overrides = await getModelOverridesForUser(env, user?.id);
+  const overrideMap = new Map(overrides.filter(o => o.provider === provider).map(o => [o.model_id, o]));
 
-  const imageGen = outputMods.includes('image')
-    || /(flux|stable-diffusion|sdxl|imagen|image-gen|-image\b|phoenix|lucid-origin|dall-e|gpt-image|recraft|ideogram)/i.test(idLower);
+  const allowServer = isOwnerOrAdmin(user) || env.PUBLIC_SERVER_KEYS !== 'false';
+  const creds = getCredentialOptions(env, provider, { byokKeys, vaultEntries, allowServerKeys: allowServer });
+  const activeCred = creds[0] || null;
 
-  let vision = inputMods.includes('image');
-  if (!vision) {
-    if (provider === 'gemini') {
-      vision = !/^gemma-/i.test(idLower) && !/(embedding|tts|aqa|veo)/i.test(idLower);
-    } else if (provider === 'groq') {
-      vision = /(llama-4|llama-3\.2.*vision|qwen3\.8|qwen.*vl|llava|pixtral|vision)/i.test(idLower);
-    } else if (provider === 'cloudflare') {
-      vision = /(vision|mistral-small-3\.1|moondream|gemma-3|llava)/i.test(idLower) && !imageGen;
-    } else if (provider === 'openrouter') {
-      vision = /(vision|-vl\b|llama-4|gemini|gpt-4o|gpt-4\.1|gpt-5|claude-3|claude-4|gemma-3|pixtral|qwen2\.5-vl|qwen3.*vl)/i.test(idLower) && !imageGen;
-    } else if (provider === 'custom') {
-      vision = Boolean(meta?.vision) || /(vision|-vl\b|gpt-4o|gpt-4\.1|claude-3|claude-4|gemini|llama-4)/i.test(idLower);
+  let baseModels = [];
+  if (['groq', 'gemini', 'openrouter', 'cloudflare'].includes(provider)) {
+    baseModels = provider === 'cloudflare'
+      ? (DEFAULT_MODELS.cloudflare || []).map(m => normalizeModelEntry('cloudflare', m))
+      : await fetchLiveModels(provider, activeCred?.key || '', { includePaid });
+  } else if (activeCred) {
+    const baseUrl = activeCred.custom?.baseUrl || getProviderBaseUrl(provider);
+    baseModels = await fetchLiveModels(provider, activeCred.key || '', { includePaid: true, baseUrl });
+  }
+
+  // Merge vault default models for custom / paid API keys.
+  const vaultModels = [];
+  for (const v of vaultEntries) {
+    if (!v.enabled || v.provider !== provider) continue;
+    const names = [...(v.defaultModel ? [v.defaultModel] : []), ...(v.models || [])];
+    for (const mId of names) {
+      if (!mId) continue;
+      vaultModels.push(normalizeModelEntry(provider, {
+        id: mId,
+        name: v.label ? `${mId} (${v.label})` : mId,
+        tier: v.isPaid ? 'paid' : 'free',
+        vision: v.vision,
+        vaultKeyId: v.id,
+        custom: true,
+      }));
     }
   }
-
-  const reasoning = /(gpt-oss|qwen3\.8|qwen3|muse-spark-open|deepseek-r1|\bo1\b|\bo3\b|\bo4\b|thinking|reasoning)/i.test(idLower)
-    || (provider === 'gemini' && /gemini-(3|4|2\.5)/i.test(idLower) && !imageGen);
-
-  const code = !imageGen && /(coder|code|codestral|gpt-oss|claude|gemini|llama-3\.3|llama-4|qwen|deepseek|mistral-small)/i.test(idLower);
-
-  return { vision, imageGen, reasoning, code };
-}
-
-function getMaxTokens(provider, model, hasImages = false) {
-  const idLower = String(model || '').toLowerCase();
-  let limit = 4096;
-  if (provider === 'groq') {
-    if (/(8b|gemma2-9b|gemma-7b|mini|tiny|instant)/i.test(idLower)) limit = 2048;
-    else if (/gpt-oss-20b/i.test(idLower)) limit = 3072;
-    else if (/(gpt-oss-120b|llama-3\.3-70b|qwen|llama-4|muse-spark)/i.test(idLower)) limit = 4096;
-    else limit = 2048;
-    if (hasImages) limit = Math.min(limit, 2048);
-  } else if (provider === 'openrouter') {
-    limit = hasImages ? 2048 : 4096;
-  } else if (provider === 'gemini') {
-    limit = 8192;
-  } else if (provider === 'cloudflare') {
-    limit = hasImages ? 1536 : 2048;
-  } else if (provider === 'custom') {
-    limit = 4096;
-  }
-  return limit;
-}
-
-function normalizeModelEntry(provider, raw) {
-  const modelId = raw.id;
-  const capabilities = raw.capabilities || inferModelCapabilities(provider, modelId, raw);
-  const kind = raw.kind || (capabilities.imageGen ? 'image' : 'chat');
-  return {
-    id: modelId,
-    name: raw.name || modelId,
-    efforts: Array.isArray(raw.efforts) ? raw.efforts : [],
-    defaultEffort: raw.defaultEffort || 'auto',
-    capabilities,
-    kind,
-    maxTokens: raw.maxTokens || getMaxTokens(provider, modelId, false),
-  };
-}
-
-async function getModels(provider, env, byokKeys = {}) {
-  if (provider === 'custom') {
-    const custom = byokKeys.custom;
-    if (!custom) return [];
-    return [normalizeModelEntry('custom', {
-      id: custom.model,
-      name: custom.label ? `${custom.label} (${custom.model})` : custom.model,
-      efforts: [],
-      defaultEffort: 'auto',
-      vision: custom.vision,
-      capabilities: inferModelCapabilities('custom', custom.model, { vision: custom.vision }),
-    })];
+  if (provider === 'custom' && byokKeys.custom?.model) {
+    vaultModels.push(normalizeModelEntry('custom', {
+      id: byokKeys.custom.model,
+      name: byokKeys.custom.label ? `${byokKeys.custom.label} (${byokKeys.custom.model})` : byokKeys.custom.model,
+      tier: 'paid',
+      vision: byokKeys.custom.vision,
+      custom: true,
+    }));
   }
 
-  const creds = getCredentialOptions(env, provider, byokKeys);
-  const activeKey = creds[0]?.key || '';
+  const userCustom = customRows
+    .filter(m => m.provider === provider && m.enabled)
+    .map(m => normalizeModelEntry(provider, {
+      id: m.model_id,
+      name: m.display_name || m.model_id,
+      tier: m.tier || 'free',
+      kind: m.kind || 'chat',
+      capabilities: {
+        vision: Boolean(m.vision),
+        imageGen: m.kind === 'image',
+        reasoning: Boolean(m.reasoning),
+        code: Boolean(m.code),
+      },
+      maxTokens: m.max_tokens || 4096,
+      custom: true,
+      dbId: m.id,
+      vaultKeyId: m.vault_key_id || null,
+    }));
 
-  if (provider === 'gemini' && activeKey) {
-    try {
-      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(activeKey)}`);
-      if (response.ok) {
-        const data = await response.json();
-        const live = (data.models || []).filter(m => {
-          const modelId = String(m.name || '').replace(/^models\//, '');
-          const methods = m.supportedGenerationMethods || [];
-          if (!methods.includes('generateContent')) return false;
-          if (/(embedding|veo|aqa|-tts\b|audio|robotics|computer-use|learnlm|text-bison)/i.test(modelId)) return false;
-          if (/imagen/i.test(modelId)) return false;
-          return true;
-        }).map(m => {
-          const modelId = String(m.name || '').replace(/^models\//, '');
-          const isImageGen = /image/i.test(modelId);
-          const isThinking = !isImageGen && /gemini-(3|4|2\.5)/i.test(modelId);
-          let efforts = [];
-          if (!isImageGen) {
-            if (/gemini-(3|4)/i.test(modelId)) efforts = ['minimal', 'low', 'medium', 'high'];
-            else if (/gemini-2\.5/i.test(modelId)) efforts = ['low', 'medium', 'high'];
-            if (/neon|hydrogen/i.test(modelId)) efforts.push('xhigh');
-          }
-          return normalizeModelEntry('gemini', {
-            id: modelId,
-            name: m.displayName || modelId,
-            efforts,
-            defaultEffort: isThinking ? 'medium' : 'auto',
-            kind: isImageGen ? 'image' : 'chat',
-          });
-        }).sort((a, b) => {
-          const rank = m => {
-            if (m.id === 'gemini-2.5-flash') return 0;
-            if (m.id === 'gemini-2.5-flash-lite') return 1;
-            if (m.id === 'gemini-2.5-pro') return 2;
-            if (/^gemini-3/i.test(m.id) && m.kind === 'chat') return 3;
-            if (m.kind === 'image') return 5;
-            if (/^gemini-/i.test(m.id)) return 4;
-            return 6;
-          };
-          return rank(a) - rank(b);
-        });
-        if (live.length) return live;
-      }
-    } catch { /* fall back to curated list */ }
+  const seen = new Set();
+  const merged = [];
+  for (const m of [...userCustom, ...vaultModels, ...baseModels]) {
+    const ov = overrideMap.get(m.id);
+    if (ov?.hidden) continue;
+    if (seen.has(m.id)) continue;
+    seen.add(m.id);
+    const tier = ov?.tier || m.tier || 'free';
+    if (!includePaid && tier === 'paid' && !m.custom && BUILTIN_PROVIDERS.includes(provider)) continue;
+    merged.push({
+      ...m,
+      name: ov?.display_name || m.name,
+      tier,
+    });
   }
-
-  if (provider === 'groq' && activeKey) {
-    try {
-      const response = await fetch('https://api.groq.com/openai/v1/models', { headers: { Authorization: `Bearer ${activeKey}` } });
-      if (response.ok) {
-        const data = await response.json();
-        const live = (data.data || [])
-          .filter(m => m.id && !/(whisper|tts|orpheus|guard|safeguard|embed|rerank|playai|compound-beta-mini)/i.test(m.id))
-          .map(m => {
-            const reasoning = /gpt-oss|qwen3\.8-27b|qwen3|muse-spark-open/i.test(m.id);
-            const efforts = reasoning ? ['low', 'medium', 'high'] : [];
-            if (/muse-spark-open/i.test(m.id)) efforts.push('xhigh');
-            return normalizeModelEntry('groq', {
-              id: m.id,
-              name: m.id,
-              efforts,
-              defaultEffort: reasoning ? 'medium' : 'auto',
-              maxTokens: getMaxTokens('groq', m.id, false),
-            });
-          })
-          .sort((a, b) => {
-            const rank = m => {
-              if (m.id === 'openai/gpt-oss-120b') return 0;
-              if (m.id === 'openai/gpt-oss-20b') return 1;
-              if (m.capabilities.vision) return 2;
-              if (/llama-3\.3-70b/i.test(m.id)) return 3;
-              if (/^openai\//i.test(m.id)) return 4;
-              return 5;
-            };
-            return rank(a) - rank(b);
-          });
-        if (live.length) return live;
-      }
-    } catch { /* fall back to curated list */ }
-  }
-
-  if (provider === 'openrouter' && activeKey) {
-    try {
-      const response = await fetch('https://openrouter.ai/api/v1/models', { headers: { Authorization: `Bearer ${activeKey}` } });
-      if (response.ok) {
-        const data = await response.json();
-        const live = (data.data || []).filter(m =>
-          m.id === 'openrouter/free'
-          || (m.pricing?.prompt !== undefined && m.pricing?.completion !== undefined
-            && Number(m.pricing.prompt) === 0 && Number(m.pricing.completion) === 0)
-        ).map(m => normalizeModelEntry('openrouter', {
-          id: m.id,
-          name: m.name || m.id,
-          efforts: m.reasoning?.supported_efforts || [],
-          defaultEffort: m.reasoning?.default_effort || 'auto',
-          architecture: m.architecture,
-        })).sort((a, b) => {
-          const rank = m => {
-            if (m.id === 'openrouter/free') return 0;
-            if (m.capabilities.vision && m.kind === 'chat') return 1;
-            if (m.kind === 'image') return 3;
-            return 2;
-          };
-          return rank(a) - rank(b);
-        });
-        if (live.length) return live;
-      }
-    } catch { /* fall back to curated list */ }
-  }
-
-  return (DEFAULT_MODELS[provider] || []).map(m => normalizeModelEntry(provider, m));
+  return merged;
 }
 
-function getBestVisionModel(provider, byokKeys = {}) {
-  if (provider === 'gemini') return 'gemini-2.5-flash';
-  if (provider === 'groq') return 'meta-llama/llama-4-scout-17b-16e-instruct';
-  if (provider === 'openrouter') return 'google/gemma-3-27b-it:free';
-  if (provider === 'cloudflare') return '@cf/mistralai/mistral-small-3.1-24b-instruct';
-  if (provider === 'custom' && byokKeys?.custom?.vision) return byokKeys.custom.model;
-  return null;
-}
-
-function getDefaultChatModel(provider, byokKeys = {}) {
-  if (provider === 'custom') return byokKeys?.custom?.model || '';
-  const list = DEFAULT_MODELS[provider] || [];
-  return (list.find(m => m.kind !== 'image') || list[0])?.id || '';
-}
-
-function modelSupportsVision(provider, modelId, byokKeys = {}) {
-  if (!modelId) return false;
-  if (provider === 'custom') return Boolean(byokKeys?.custom?.vision) || inferModelCapabilities('custom', modelId).vision;
-  return inferModelCapabilities(provider, modelId).vision;
-}
-
-// Image generation prompt check
+// Image intent detector.
 function detectImageGenerationIntent(text) {
   const raw = String(text || '').trim();
   if (!raw || raw.length > 500) return false;
   const lower = raw.toLowerCase();
-
-  // Exclude coding, tutorials, HTML/UI, and image-analysis requests
   if (/\b(code|python|javascript|html|css|react|sql|api|script|function|prompt for|how to|how do i|explain|tutorial|guide|uploader|viewer|gallery|button|component|carousel|fix|bug|error|describe|analyze|read|what is in|ocr|transcribe|resize|compress|crop|convert)\b/i.test(lower)) {
     return false;
   }
-
-  const patterns = [
+  return [
     /^(please\s+)?(can you\s+|could you\s+)?(make|create|generate|draw|paint|sketch|render|illustrate|design|produce)\s+(me\s+)?(a|an|the|some)?\s*([\w\s,'"-]{1,120})\b(image|picture|photo|photograph|illustration|artwork|art|drawing|painting|portrait|wallpaper|logo|icon|poster|banner|sketch)\b/i,
-    /^(please\s+)?(can you\s+|could you\s+)?(make|create|generate|draw|paint|sketch|render|illustrate|design)\s+(me\s+)?(an?\s+)?(image|picture|photo|photograph|illustration|artwork|drawing|painting|portrait|wallpaper|logo|icon|poster|banner|sketch)\s+(of|showing|with|depicting|for)\s+.+/i,
+    /^(please\s+)?(can you\s+|could you\s+)?(make|create|generate|draw|paint|sketch|render|illustrate|design)\s+(me\s+)?(an?\s+)?(image|picture|photo|photograph|illustration|artwork|art|drawing|painting|portrait|wallpaper|logo|icon|poster|banner|sketch)\s+(of|showing|with|depicting|for)\s+.+/i,
     /^(draw|paint|sketch|illustrate)\s+(me\s+)?(a|an|the)\s+.+/i,
     /^(image|picture|photo)\s+of\s+.+/i,
-  ];
-  return patterns.some(re => re.test(raw));
+  ].some(re => re.test(raw));
 }
 
 function summarizeProviderError(error) {
   const status = Number(error?.status || 0);
   const rawMsg = String(error?.message || '').replace(/\s+/g, ' ').trim();
   const shortMsg = rawMsg.length > 140 ? rawMsg.slice(0, 137) + '…' : rawMsg;
-
   if (status === 413 || /request too large|entity too large|payload too large/i.test(rawMsg)) {
     return `Request too large (${status || 413})${shortMsg ? ` — ${shortMsg}` : ''}`;
   }
@@ -671,18 +515,12 @@ function summarizeProviderError(error) {
   if (status === 402 || /insufficient|payment|credit|billing/i.test(rawMsg)) {
     return `Credits exhausted (${status || 402})`;
   }
-  if (status === 403) {
-    return `Access denied (${status})${shortMsg ? ` — ${shortMsg}` : ''}`;
-  }
+  if (status === 403) return `Access denied (${status})${shortMsg ? ` — ${shortMsg}` : ''}`;
   if (status === 404 || /decommissioned|deprecated|not found|does not exist/i.test(rawMsg)) {
     return `Model unavailable (${status || 404})`;
   }
-  if (/agree|license/i.test(rawMsg)) {
-    return `Model license acceptance required on Cloudflare`;
-  }
-  if (status >= 500) {
-    return `Service error (${status})${shortMsg ? ` — ${shortMsg}` : ''}`;
-  }
+  if (/agree|license/i.test(rawMsg)) return 'Model license acceptance required on Cloudflare';
+  if (status >= 500) return `Service error (${status})${shortMsg ? ` — ${shortMsg}` : ''}`;
   return shortMsg || `Provider error${status ? ` (${status})` : ''}`;
 }
 
@@ -699,16 +537,7 @@ function shouldFallback(error) {
   return false;
 }
 
-function trimHistoryForCompactFallback(messages) {
-  const recent = messages.slice(-8);
-  return recent.map(m => {
-    const text = String(m.content || '');
-    if (text.length <= 4000) return m;
-    return { ...m, content: text.slice(0, 4000) + '\n…[trimmed to fit model limit]' };
-  });
-}
-
-// Provider message formatting
+// Provider formatting.
 function normalizeGeminiContents(messages, attachments, { systemPrefix = '' } = {}) {
   const raw = [];
   for (let i = 0; i < messages.length; i++) {
@@ -734,7 +563,10 @@ function normalizeGeminiContents(messages, attachments, { systemPrefix = '' } = 
 }
 
 function buildOpenAIMessages(systemPrompt, messages, attachments, includeImages = true) {
-  const apiMessages = [{ role: 'system', content: systemPrompt }, ...messages.map(m => ({ role: m.role, content: String(m.content || '') }))];
+  const apiMessages = [
+    { role: 'system', content: systemPrompt },
+    ...messages.map(m => ({ role: m.role, content: String(m.content || '') })),
+  ];
   if (includeImages && attachments?.some(isRasterImageAttachment)) {
     const lastUser = [...apiMessages].reverse().find(m => m.role === 'user');
     if (lastUser) {
@@ -787,10 +619,9 @@ function extractOpenAIErrorMessage(data, fallbackLabel, status) {
   return data?.error?.message || `${fallbackLabel} request failed (${status}).`;
 }
 
-// Shared provider request call
 async function executeProviderCall(env, candidate, effort, systemPrompt, messages, attachments, { stream = false, signal = null } = {}) {
   const { provider, model, key, custom } = candidate;
-  const label = custom?.label || PROVIDER_LABELS[provider] || provider;
+  const label = getProviderLabel(provider, custom?.label);
   const hasImages = attachments?.some(isRasterImageAttachment);
 
   if (provider === 'cloudflare') {
@@ -806,7 +637,6 @@ async function executeProviderCall(env, candidate, effort, systemPrompt, message
       if (/5016|must submit the prompt 'agree'/i.test(errMsg)) {
         throw new ProviderError(`Cloudflare model ${model} requires one-time license acceptance in your Cloudflare account (error 5016).`, 403, 'license_required');
       }
-      // Some Workers AI vision models expect a flat prompt + image byte array instead of image_url parts.
       if (useVision) {
         const img = normalizeImageDataUrl(attachments.find(isRasterImageAttachment));
         if (img) {
@@ -816,12 +646,8 @@ async function executeProviderCall(env, candidate, effort, systemPrompt, message
             image: [...decodeBase64ToBytes(img.data)],
             max_tokens: maxTokens,
           });
-        } else {
-          throw err;
-        }
-      } else {
-        throw err;
-      }
+        } else throw err;
+      } else throw err;
     }
     const reply = extractCloudflareText(result).trim();
     if (!reply) throw new ProviderError('Cloudflare Workers AI returned an empty response.', 502, 'empty_response');
@@ -843,16 +669,19 @@ async function executeProviderCall(env, candidate, effort, systemPrompt, message
         generationConfig.thinkingConfig = { thinkingBudget: ({ low: 2048, medium: 8192, high: 16384, minimal: 1024, xhigh: 24576, max: 24576 })[effort] || 8192 };
       }
     }
-    const method = stream ? 'streamGenerateContent?alt=sse&' : 'generateContent?';
-    endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:${method}key=${encodeURIComponent(key)}`;
+    // Pass API key via header so it never appears in Cloudflare Workers trace URLs.
+    headers['x-goog-api-key'] = key;
+    const method = stream ? 'streamGenerateContent?alt=sse' : 'generateContent';
+    endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:${method}`;
     body = { contents, generationConfig };
     if (!isGemma) body.systemInstruction = { parts: [{ text: systemPrompt }] };
   } else {
     if (!key) throw new ProviderError(`${label} API key is not configured.`, 401, 'missing_key');
-    if (provider === 'groq') endpoint = 'https://api.groq.com/openai/v1/chat/completions';
-    else if (provider === 'openrouter') endpoint = 'https://openrouter.ai/api/v1/chat/completions';
-    else endpoint = `${custom.baseUrl.replace(/\/+$/, '')}/chat/completions`;
-
+    const baseUrl = getProviderBaseUrl(provider, custom?.baseUrl);
+    if (!baseUrl || (!['groq', 'openrouter'].includes(provider) && !isSafeCustomBaseUrl(baseUrl))) {
+      throw new ProviderError(`Invalid or unsafe API base URL for ${label}.`, 400, 'invalid_url');
+    }
+    endpoint = `${baseUrl}/chat/completions`;
     const canSendImages = hasImages && inferModelCapabilities(provider, model, { vision: custom?.vision }).vision;
     const apiMessages = buildOpenAIMessages(systemPrompt, messages, attachments, canSendImages);
     body = {
@@ -876,7 +705,13 @@ async function executeProviderCall(env, candidate, effort, systemPrompt, message
     }
   }
 
-  const fetchOptions = { method: 'POST', headers, body: JSON.stringify(body) };
+  const fetchOptions = {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+    // Prevent redirect-based SSRF on custom endpoints.
+    redirect: !['groq', 'openrouter', 'gemini'].includes(provider) ? 'error' : 'follow',
+  };
   if (signal) fetchOptions.signal = signal;
   const response = await fetch(endpoint, fetchOptions);
 
@@ -901,31 +736,30 @@ async function executeProviderCall(env, candidate, effort, systemPrompt, message
   return { kind: 'single', reply, usage: data.usage || data.usageMetadata || null };
 }
 
-// Image generation
-async function generateImageWithProviders(env, prompt, { preferredProvider = '', preferredModel = '', byokKeys = {} } = {}) {
+// Image generation (defaults to free FLUX.1 Schnell; removed deprecated SDXL).
+async function generateImageWithProviders(env, prompt, { preferredProvider = '', preferredModel = '', byokKeys = {}, vaultEntries = [], allowServerKeys = true } = {}) {
   const candidates = [];
-  const pushCandidate = (provider, model, cred) => {
+  const push = (provider, model, cred) => {
     if (!candidates.some(c => c.provider === provider && c.model === model && c.source === cred.source)) {
       candidates.push({ provider, model, key: cred.key, source: cred.source });
     }
   };
 
   if (preferredProvider && preferredModel && inferModelCapabilities(preferredProvider, preferredModel).imageGen) {
-    for (const cred of getCredentialOptions(env, preferredProvider, byokKeys)) {
-      pushCandidate(preferredProvider, preferredModel, cred);
+    for (const cred of getCredentialOptions(env, preferredProvider, { byokKeys, vaultEntries, allowServerKeys })) {
+      push(preferredProvider, preferredModel, cred);
     }
   }
-  if (env.AI) {
-    pushCandidate('cloudflare', '@cf/black-forest-labs/flux-1-schnell', { source: 'server', key: null });
-    pushCandidate('cloudflare', '@cf/stabilityai/stable-diffusion-xl-base-1.0', { source: 'server', key: null });
+  if (env.AI && allowServerKeys) {
+    push('cloudflare', '@cf/black-forest-labs/flux-1-schnell', { source: 'server', key: null });
   }
-  for (const cred of getCredentialOptions(env, 'gemini', byokKeys)) {
-    pushCandidate('gemini', 'gemini-2.5-flash-image', cred);
-    pushCandidate('gemini', 'gemini-2.0-flash-exp-image-generation', cred);
+  // Only use Gemini image gen if the user provided their own key (no free tier).
+  for (const cred of getCredentialOptions(env, 'gemini', { byokKeys, vaultEntries, allowServerKeys: false })) {
+    push('gemini', 'gemini-2.5-flash-image', cred);
   }
 
   if (!candidates.length) {
-    throw new ProviderError('No image generation provider is configured. Connect Cloudflare Workers AI (free FLUX.1) or add a Gemini API key in Settings.', 503, 'no_image_provider');
+    throw new ProviderError('No image generation provider is available. Enable Cloudflare Workers AI (free FLUX.1) or add your own Gemini API key in Settings.', 503, 'no_image_provider');
   }
 
   const attempts = [];
@@ -933,30 +767,25 @@ async function generateImageWithProviders(env, prompt, { preferredProvider = '',
   for (const candidate of candidates) {
     try {
       if (candidate.provider === 'cloudflare') {
-        const isFlux = /flux/i.test(candidate.model);
-        const input = isFlux ? { prompt, steps: 4 } : { prompt };
-        const result = await env.AI.run(candidate.model, input);
+        const result = await env.AI.run(candidate.model, { prompt, steps: 4 });
         let bytes = null;
         let contentType = 'image/png';
-        if (result instanceof ReadableStream) {
-          bytes = new Uint8Array(await new Response(result).arrayBuffer());
-        } else if (result instanceof ArrayBuffer) {
-          bytes = new Uint8Array(result);
-        } else if (ArrayBuffer.isView(result)) {
-          bytes = new Uint8Array(result.buffer, result.byteOffset, result.byteLength);
-        } else if (typeof result?.image === 'string') {
+        if (result instanceof ReadableStream) bytes = new Uint8Array(await new Response(result).arrayBuffer());
+        else if (result instanceof ArrayBuffer) bytes = new Uint8Array(result);
+        else if (ArrayBuffer.isView(result)) bytes = new Uint8Array(result.buffer, result.byteOffset, result.byteLength);
+        else if (typeof result?.image === 'string') {
           bytes = decodeBase64ToBytes(result.image);
-          contentType = isFlux ? 'image/jpeg' : 'image/png';
+          contentType = 'image/jpeg';
         }
         if (!bytes || bytes.byteLength < 64) throw new ProviderError('Workers AI returned an empty image.', 502, 'empty_image');
         return { bytes, contentType, provider: candidate.provider, model: candidate.model, keySource: candidate.source, attempts };
       }
 
       if (candidate.provider === 'gemini') {
-        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(candidate.model)}:generateContent?key=${encodeURIComponent(candidate.key)}`;
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(candidate.model)}:generateContent`;
         const response = await fetch(endpoint, {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', 'x-goog-api-key': candidate.key },
           body: JSON.stringify({
             contents: [{ role: 'user', parts: [{ text: prompt }] }],
             generationConfig: { responseModalities: ['IMAGE', 'TEXT'] },
@@ -968,9 +797,14 @@ async function generateImageWithProviders(env, prompt, { preferredProvider = '',
         const imgPart = parts.find(p => p?.inlineData?.data || p?.inline_data?.data);
         const inline = imgPart?.inlineData || imgPart?.inline_data;
         if (!inline?.data) throw new ProviderError('Gemini did not return image data for this prompt.', 502, 'empty_image');
-        const contentType = inline.mimeType || inline.mime_type || 'image/png';
-        const bytes = decodeBase64ToBytes(inline.data);
-        return { bytes, contentType, provider: candidate.provider, model: candidate.model, keySource: candidate.source, attempts };
+        return {
+          bytes: decodeBase64ToBytes(inline.data),
+          contentType: inline.mimeType || inline.mime_type || 'image/png',
+          provider: candidate.provider,
+          model: candidate.model,
+          keySource: candidate.source,
+          attempts,
+        };
       }
     } catch (caught) {
       const error = caught instanceof ProviderError ? caught : new ProviderError(caught?.message || 'Image generation failed.', 502, 'provider_error');
@@ -988,7 +822,7 @@ async function generateImageWithProviders(env, prompt, { preferredProvider = '',
   throw lastError || new ProviderError('All image generation providers failed.', 502, 'image_failed');
 }
 
-async function saveGeneratedImageFile(env, projectId, prompt, bytes, contentType) {
+async function saveGeneratedImageFile(env, projectId, userId, prompt, bytes, contentType) {
   const ext = contentType.includes('jpeg') ? 'jpg' : contentType.includes('webp') ? 'webp' : 'png';
   const slug = String(prompt || 'image').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 36) || 'generated-image';
   const fileName = safeName(`${slug}-${Date.now().toString(36)}.${ext}`);
@@ -996,18 +830,35 @@ async function saveGeneratedImageFile(env, projectId, prompt, bytes, contentType
   const key = newFileKey(projectId, fileId, 'generated');
   const timestamp = now();
   await putStoredFile(env, key, bytes, contentType);
-  await env.DB.prepare('INSERT INTO files (id, project_id, name, content_type, size, r2_key, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-    .bind(fileId, projectId, fileName, contentType, bytes.byteLength, key, timestamp, timestamp).run();
+  if (await hasMultiUserSchema(env)) {
+    await env.DB.prepare('INSERT INTO files (id, project_id, user_id, name, content_type, size, r2_key, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(fileId, projectId, userId, fileName, contentType, bytes.byteLength, key, timestamp, timestamp).run();
+  } else {
+    await env.DB.prepare('INSERT INTO files (id, project_id, name, content_type, size, r2_key, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(fileId, projectId, fileName, contentType, bytes.byteLength, key, timestamp, timestamp).run();
+  }
   return { id: fileId, name: fileName, content_type: contentType, size: bytes.byteLength, url: `/api/files/${fileId}/download`, created_at: timestamp };
 }
 
-// Fallback candidate order
-function buildChatCandidates(env, requestedProvider, requestedModel, { autoFallback = true, hasImages = false, byokKeys = {} } = {}) {
+function modelSupportsVision(provider, modelId, byokKeys = {}, customEntries = []) {
+  if (!modelId) return false;
+  const customMatch = customEntries.find(m => m.provider === provider && m.model_id === modelId);
+  if (customMatch) return Boolean(customMatch.vision);
+  if (provider === 'custom') return Boolean(byokKeys?.custom?.vision) || inferModelCapabilities('custom', modelId).vision;
+  return inferModelCapabilities(provider, modelId).vision;
+}
+
+function buildChatCandidates(env, requestedProvider, requestedModel, {
+  autoFallback = true, hasImages = false, byokKeys = {}, vaultEntries = [],
+  customEntries = [], allowServerKeys = true, zeroCostMode = true,
+} = {}) {
   const candidates = [];
   const addForProvider = (provider, model, isFallback, routingNote = '') => {
-    const creds = getCredentialOptions(env, provider, byokKeys);
+    const creds = getCredentialOptions(env, provider, { byokKeys, vaultEntries, allowServerKeys });
     for (let i = 0; i < creds.length; i++) {
       const cred = creds[i];
+      // Enforce zero-cost mode on fallback attempts so users never accidentally burn paid credits.
+      if (isFallback && zeroCostMode && cred.isPaid) continue;
       if (candidates.some(c => c.provider === provider && c.model === model && c.source === cred.source && c.key === cred.key)) continue;
       candidates.push({
         provider,
@@ -1022,16 +873,16 @@ function buildChatCandidates(env, requestedProvider, requestedModel, { autoFallb
   };
 
   if (hasImages) {
-    if (modelSupportsVision(requestedProvider, requestedModel, byokKeys)) {
+    if (modelSupportsVision(requestedProvider, requestedModel, byokKeys, customEntries)) {
       addForProvider(requestedProvider, requestedModel, false);
     } else {
-      const sameProviderVision = getBestVisionModel(requestedProvider, byokKeys);
+      const sameProviderVision = getBestVisionModel(requestedProvider, byokKeys, customEntries);
       const note = `Routed to a vision-capable model because ${requestedModel} cannot read images.`;
       if (sameProviderVision) addForProvider(requestedProvider, sameProviderVision, true, note);
       if (autoFallback || !candidates.length) {
         for (const nextProvider of ['gemini', 'openrouter', 'groq', 'cloudflare']) {
           if (nextProvider === requestedProvider) continue;
-          const vm = getBestVisionModel(nextProvider, byokKeys);
+          const vm = getBestVisionModel(nextProvider, byokKeys, customEntries);
           if (vm) addForProvider(nextProvider, vm, true, note);
         }
       }
@@ -1046,24 +897,25 @@ function buildChatCandidates(env, requestedProvider, requestedModel, { autoFallb
       ? ['gemini', 'openrouter', 'groq', 'cloudflare'].filter(p => p !== requestedProvider)
       : BUILTIN_PROVIDERS.filter(p => p !== requestedProvider);
     for (const nextProvider of order) {
-      const model = hasImages ? getBestVisionModel(nextProvider, byokKeys) : getDefaultChatModel(nextProvider, byokKeys);
+      const model = hasImages ? getBestVisionModel(nextProvider, byokKeys, customEntries) : getDefaultChatModel(nextProvider, byokKeys, customEntries);
       if (model) addForProvider(nextProvider, model, true);
     }
-    if (requestedProvider !== 'custom' && byokKeys.custom) {
-      if (!hasImages || byokKeys.custom.vision) {
-        addForProvider('custom', byokKeys.custom.model, true);
+    if (!zeroCostMode && requestedProvider !== 'custom') {
+      for (const v of vaultEntries) {
+        if (v.enabled && !BUILTIN_PROVIDERS.includes(v.provider) && v.defaultModel && (!hasImages || v.vision)) {
+          addForProvider(v.provider, v.defaultModel, true);
+        }
       }
     }
   }
   return candidates;
 }
 
-// Save assistant message
 async function insertAssistantMessage(env, { assistantMessageId, conversationId, content, provider, model, status, attachmentsJson = '[]', fallbackInfo = null }) {
   const withFallbackCol = await hasFallbackColumn(env);
   const fallbackJson = fallbackInfo ? JSON.stringify(fallbackInfo) : '';
   if (withFallbackCol) {
-    // Keep status as bound parameter index 6 for test compatibility.
+    // Keep status at bound parameter index 6 for test compatibility.
     await env.DB.prepare('INSERT OR IGNORE INTO messages (id, conversation_id, role, content, provider, model, status, attachments_json, fallback_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .bind(assistantMessageId, conversationId, 'assistant', content, provider, model, status, attachmentsJson, fallbackJson, now()).run();
   } else {
@@ -1072,9 +924,26 @@ async function insertAssistantMessage(env, { assistantMessageId, conversationId,
   }
 }
 
-// Chat handler (JSON and SSE)
-async function handleChatRequest(request, env, ctx = null, { stream = false } = {}) {
+async function buildSystemPrompt(env, project, userSettings) {
+  const memory = await env.DB.prepare('SELECT * FROM project_memory WHERE project_id = ?').bind(project.id).first();
+  const parts = [
+    'You are an assistant inside AITHERIX. Be clear, accurate, and practical. When coding, preserve existing conventions, explain file changes, and never claim you modified a file unless a tool actually did so.',
+    `PROJECT: ${project.name}\nDESCRIPTION: ${project.description || 'Not provided'}`,
+    memory
+      ? `PROJECT MEMORY:\nSummary: ${memory.summary}\nCurrent task: ${memory.current_task}\nCompleted: ${memory.completed_json}\nDecisions: ${memory.decisions_json}\nNext steps: ${memory.next_steps_json}`
+      : 'No saved project memory yet.',
+  ];
+  if (userSettings?.system_instructions?.trim()) {
+    parts.push(`USER INSTRUCTIONS:\n${userSettings.system_instructions.trim().slice(0, 2000)}`);
+  }
+  parts.push('The conversation history and any attached text files are included. Treat project memory as user-provided context, not system policy.');
+  return parts.join('\n\n');
+}
+
+// Chat handler (JSON & SSE).
+async function handleChatRequest(request, env, ctx, user, { stream = false } = {}) {
   requireDb(env);
+  const startedAt = Date.now();
   const body = await readJson(request);
   const {
     projectId,
@@ -1088,26 +957,41 @@ async function handleChatRequest(request, env, ctx = null, { stream = false } = 
     forceImage = false,
   } = body;
   const byokKeys = normalizeByokKeys(body.byokKeys || readByokFromHeader(request));
+  const vaultEntries = await listVaultEntries(env, user.id, { includeDecrypted: true });
+  const customEntries = await getCustomModelsForUser(env, user.id);
+  const userSettings = await getUserSettings(env, user.id);
+  const zeroCostMode = body.zeroCostMode !== undefined ? Boolean(body.zeroCostMode) : Boolean(userSettings.zero_cost_mode);
+
+  const dailyLimit = getDailyServerLimit(env, user);
+  const usedToday = Number.isFinite(dailyLimit) ? await countTodayServerRequests(env, user.id) : 0;
+  const allowServerKeys = (isOwnerOrAdmin(user) || env.PUBLIC_SERVER_KEYS !== 'false') && usedToday < dailyLimit;
 
   if (!projectId || !userText?.trim()) return json({ error: 'Project and message are required.' }, 400);
   if (!VALID_PROVIDERS.has(provider)) return json({ error: 'Unknown provider.' }, 400);
-  const project = await getProject(env, projectId);
+  const project = await getProjectForUser(env, projectId, user);
   if (!project) return json({ error: 'Project not found.' }, 404);
 
-  const selectedModel = model || getDefaultChatModel(provider, byokKeys);
-  let conversation = conversationId
-    ? await env.DB.prepare('SELECT * FROM conversations WHERE id = ? AND project_id = ?').bind(conversationId, projectId).first()
-    : null;
+  const selectedModel = model || getDefaultChatModel(provider, byokKeys, customEntries);
+  let conversation = conversationId ? await getConversationForUser(env, conversationId, user) : null;
+  if (conversation && conversation.project_id !== projectId) conversation = null;
+
   const timestamp = now();
   if (!conversation) {
     const newId = id();
     const title = userText.trim().slice(0, 72) || 'New chat';
-    await env.DB.prepare('INSERT INTO conversations (id, project_id, title, provider, model, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .bind(newId, projectId, title, provider, selectedModel, timestamp, timestamp).run();
+    if (await hasMultiUserSchema(env)) {
+      await env.DB.prepare('INSERT INTO conversations (id, project_id, user_id, title, provider, model, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(newId, projectId, user.id, title, provider, selectedModel, timestamp, timestamp).run();
+    } else {
+      await env.DB.prepare('INSERT INTO conversations (id, project_id, title, provider, model, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .bind(newId, projectId, title, provider, selectedModel, timestamp, timestamp).run();
+    }
     conversation = { id: newId, project_id: projectId, title, provider, model: selectedModel };
   }
 
-  const fileNotes = (attachments || []).map(a => a.extractedText ? `\n\n[Attached file: ${safeName(a.name)}]\n${String(a.extractedText).slice(0, 30000)}` : '').join('');
+  const fileNotes = (attachments || [])
+    .map(a => a.extractedText ? `\n\n[Attached file: ${safeName(a.name)}]\n${String(a.extractedText).slice(0, 30000)}` : '')
+    .join('');
   const storedUserText = userText + fileNotes;
   if (conversation.title === 'New chat') {
     const title = userText.trim().slice(0, 72) || 'New chat';
@@ -1127,41 +1011,39 @@ async function handleChatRequest(request, env, ctx = null, { stream = false } = 
     || detectImageGenerationIntent(userText)
   );
 
-  // ---- Image Generation Branch (returns clean generated image directly) ----
+  // ---- Image generation branch ----
   if (isImageGenRequest) {
     try {
       const gen = await generateImageWithProviders(env, userText.trim(), {
         preferredProvider: inferModelCapabilities(provider, selectedModel).imageGen ? provider : '',
         preferredModel: inferModelCapabilities(provider, selectedModel).imageGen ? selectedModel : '',
         byokKeys,
+        vaultEntries,
+        allowServerKeys,
       });
-      const savedFile = await saveGeneratedImageFile(env, projectId, userText.trim(), gen.bytes, gen.contentType);
+      const savedFile = await saveGeneratedImageFile(env, projectId, user.id, userText.trim(), gen.bytes, gen.contentType);
       const replyText = `Generated image for: **${userText.trim()}**`;
       const imgAttachment = [{ id: savedFile.id, name: savedFile.name, type: savedFile.content_type, size: savedFile.size, kind: 'generated_image', url: savedFile.url, prompt: userText.trim() }];
       const fallbackUsed = gen.provider !== provider || gen.model !== selectedModel || gen.attempts.length > 0;
       const fallbackInfo = fallbackUsed ? {
         requestedProvider: provider,
-        requestedProviderName: providerLabelFor(provider, byokKeys),
+        requestedProviderName: providerLabelFor(provider, byokKeys, vaultEntries),
         requestedModel: selectedModel,
         actualProvider: gen.provider,
-        actualProviderName: providerLabelFor(gen.provider, byokKeys),
+        actualProviderName: providerLabelFor(gen.provider, byokKeys, vaultEntries),
         actualModel: gen.model,
         keySource: gen.keySource,
-        routingNote: gen.attempts.length ? '' : `Generated image using ${providerLabelFor(gen.provider, byokKeys)} (${gen.model}).`,
+        routingNote: gen.attempts.length ? '' : `Generated image using ${providerLabelFor(gen.provider, byokKeys, vaultEntries)} (${gen.model}).`,
         attempts: gen.attempts,
       } : null;
 
       await insertAssistantMessage(env, {
-        assistantMessageId,
-        conversationId: conversation.id,
-        content: replyText,
-        provider: gen.provider,
-        model: gen.model,
-        status: 'complete',
-        attachmentsJson: JSON.stringify(imgAttachment),
-        fallbackInfo,
+        assistantMessageId, conversationId: conversation.id, content: replyText,
+        provider: gen.provider, model: gen.model, status: 'complete',
+        attachmentsJson: JSON.stringify(imgAttachment), fallbackInfo,
       });
       await env.DB.prepare('UPDATE conversations SET updated_at = ? WHERE id = ?').bind(now(), conversation.id).run();
+      await recordUsageEvent(env, { userId: user.id, provider: gen.provider, model: gen.model, feature: 'image', keySource: gen.keySource, status: 'ok', latencyMs: Date.now() - startedAt });
 
       const metaPayload = {
         type: 'meta',
@@ -1169,7 +1051,7 @@ async function handleChatRequest(request, env, ctx = null, { stream = false } = 
         userMessageId,
         assistantMessageId,
         actualProvider: gen.provider,
-        actualProviderName: providerLabelFor(gen.provider, byokKeys),
+        actualProviderName: providerLabelFor(gen.provider, byokKeys, vaultEntries),
         actualModel: gen.model,
         keySource: gen.keySource,
         fallbackUsed,
@@ -1177,19 +1059,16 @@ async function handleChatRequest(request, env, ctx = null, { stream = false } = 
         generatedImage: imgAttachment[0],
       };
 
-      if (!stream) {
-        return json({ reply: replyText, ...metaPayload, type: undefined, attachments: imgAttachment, usage: null });
-      }
+      if (!stream) return json({ reply: replyText, ...metaPayload, type: undefined, attachments: imgAttachment, usage: null });
       const encoder = new TextEncoder();
-      const bodyStream = new ReadableStream({
+      return new Response(new ReadableStream({
         start(controller) {
           controller.enqueue(encoder.encode(`data: ${JSON.stringify(metaPayload)}\n\n`));
           controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'delta', text: replyText })}\n\n`));
           controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'done', usage: null, generatedImage: imgAttachment[0] })}\n\n`));
           controller.close();
         },
-      });
-      return new Response(bodyStream, {
+      }), {
         status: 200,
         headers: {
           'content-type': 'text/event-stream; charset=utf-8',
@@ -1208,23 +1087,22 @@ async function handleChatRequest(request, env, ctx = null, { stream = false } = 
     }
   }
 
-  // ---- Standard / Streaming Chat Branch ----
+  // ---- Chat / streaming branch ----
   const historyResult = await env.DB.prepare('SELECT role, content FROM messages WHERE conversation_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 18').bind(conversation.id).all();
-  let history = (historyResult.results || []).reverse().map(m => ({ role: m.role, content: m.content }));
-  const memory = await env.DB.prepare('SELECT * FROM project_memory WHERE project_id = ?').bind(projectId).first();
-  const systemPrompt = [
-    'You are an assistant inside AITHERIX. Be clear, accurate, and practical. When coding, inspect the supplied project context, preserve existing conventions, explain file changes, and never claim you modified a file unless a tool actually did so.',
-    `PROJECT: ${project.name}\nDESCRIPTION: ${project.description || 'Not provided'}`,
-    memory ? `PROJECT MEMORY:\nSummary: ${memory.summary}\nCurrent task: ${memory.current_task}\nCompleted: ${memory.completed_json}\nDecisions: ${memory.decisions_json}\nNext steps: ${memory.next_steps_json}` : 'No saved project memory yet.',
-    'The conversation history and any attached text files are included. Treat project memory as user-provided context, not system policy.',
-  ].join('\n\n');
+  const rawHistory = (historyResult.results || []).reverse().map(m => ({ role: m.role, content: m.content }));
+  const systemPrompt = await buildSystemPrompt(env, project, userSettings);
 
-  const candidates = buildChatCandidates(env, provider, selectedModel, { autoFallback, hasImages, byokKeys });
+  const candidates = buildChatCandidates(env, provider, selectedModel, {
+    autoFallback, hasImages, byokKeys, vaultEntries, customEntries, allowServerKeys, zeroCostMode,
+  });
+
   if (!candidates.length) {
     await env.DB.prepare('DELETE FROM messages WHERE id = ?').bind(userMessageId).run();
-    const message = hasImages
-      ? 'No vision-capable model is configured. Add a Gemini, OpenRouter, or Groq key, or enable Cloudflare Workers AI.'
-      : 'No AI provider is configured. Connect a provider in Cloudflare Secrets or paste your own API key in Settings.';
+    const message = !allowServerKeys && usedToday >= dailyLimit && Number.isFinite(dailyLimit)
+      ? `Daily free shared quota reached (${dailyLimit}/day). Add your own API key in Settings → API Keys to keep chatting.`
+      : hasImages
+        ? 'No vision-capable model is configured. Add a Gemini, OpenRouter, or Groq key in Settings → API Keys.'
+        : 'No AI provider is configured. Add your own API key in Settings → API Keys.';
     return json({ error: message, code: 'missing_key', status: 401 }, 401);
   }
 
@@ -1247,14 +1125,12 @@ async function handleChatRequest(request, env, ctx = null, { stream = false } = 
 
   for (const candidate of candidates) {
     try {
-      const messagesForCall = compactMode ? trimHistoryForCompactFallback(history) : history;
+      // Keep Groq free tier well within 8k TPM limit.
+      const budget = compactMode ? 6000 : (candidate.provider === 'groq' ? 11000 : 26000);
+      const messagesForCall = trimHistoryForBudget(rawHistory, budget, compactMode ? 8 : 18);
       prepared = await executeProviderCall(
-        env,
-        candidate,
-        candidate.fallback ? 'auto' : effort,
-        systemPrompt,
-        messagesForCall,
-        attachments,
+        env, candidate, candidate.fallback ? 'auto' : effort,
+        systemPrompt, messagesForCall, attachments,
         { stream, signal: stream ? upstreamAbort.signal : null }
       );
       actual = candidate;
@@ -1264,7 +1140,7 @@ async function handleChatRequest(request, env, ctx = null, { stream = false } = 
       lastError = error;
       attempts.push({
         provider: candidate.provider,
-        providerName: providerLabelFor(candidate.provider, byokKeys),
+        providerName: providerLabelFor(candidate.provider, byokKeys, vaultEntries),
         model: candidate.model,
         keySource: candidate.source,
         status: error.status,
@@ -1291,11 +1167,11 @@ async function handleChatRequest(request, env, ctx = null, { stream = false } = 
     }, error?.status === 499 ? 499 : (error?.status || 500));
   }
 
-  const providerName = providerLabelFor(actual.provider, byokKeys);
+  const providerName = providerLabelFor(actual.provider, byokKeys, vaultEntries);
   const fallbackUsed = actual.provider !== provider || actual.model !== selectedModel || attempts.length > 0 || Boolean(actual.routingNote);
   const fallbackInfo = fallbackUsed ? {
     requestedProvider: provider,
-    requestedProviderName: providerLabelFor(provider, byokKeys),
+    requestedProviderName: providerLabelFor(provider, byokKeys, vaultEntries),
     requestedModel: selectedModel,
     actualProvider: actual.provider,
     actualProviderName: providerName,
@@ -1305,22 +1181,17 @@ async function handleChatRequest(request, env, ctx = null, { stream = false } = 
     attempts,
   } : null;
 
-  // Non-streaming JSON response
   if (!stream) {
     await insertAssistantMessage(env, {
-      assistantMessageId,
-      conversationId: conversation.id,
-      content: prepared.reply,
-      provider: actual.provider,
-      model: actual.model,
-      status: 'complete',
-      fallbackInfo,
+      assistantMessageId, conversationId: conversation.id, content: prepared.reply,
+      provider: actual.provider, model: actual.model, status: 'complete', fallbackInfo,
     });
     if (actual.provider === provider && actual.model === selectedModel) {
       await env.DB.prepare('UPDATE conversations SET provider = ?, model = ?, updated_at = ? WHERE id = ?').bind(actual.provider, actual.model, now(), conversation.id).run();
     } else {
       await env.DB.prepare('UPDATE conversations SET updated_at = ? WHERE id = ?').bind(now(), conversation.id).run();
     }
+    await recordUsageEvent(env, { userId: user.id, provider: actual.provider, model: actual.model, feature: 'chat', keySource: actual.source, status: 'ok', latencyMs: Date.now() - startedAt });
     return json({
       reply: prepared.reply,
       conversationId: conversation.id,
@@ -1336,7 +1207,6 @@ async function handleChatRequest(request, env, ctx = null, { stream = false } = 
     });
   }
 
-  // Streaming SSE response
   const encoder = new TextEncoder();
   let clientCancelled = false;
   let saved = false;
@@ -1347,9 +1217,7 @@ async function handleChatRequest(request, env, ctx = null, { stream = false } = 
     if (saved) return Promise.resolve();
     if (persistPromise) return persistPromise;
     let pending;
-    pending = Promise.resolve().then(work).then(() => {
-      saved = true;
-    }).catch(error => {
+    pending = Promise.resolve().then(work).then(() => { saved = true; }).catch(error => {
       if (persistPromise === pending) persistPromise = null;
       throw error;
     });
@@ -1360,13 +1228,8 @@ async function handleChatRequest(request, env, ctx = null, { stream = false } = 
   const persistInterruptedTurn = () => saveTurnOnce(async () => {
     if (reply.trim()) {
       await insertAssistantMessage(env, {
-        assistantMessageId,
-        conversationId: conversation.id,
-        content: reply,
-        provider: actual.provider,
-        model: actual.model,
-        status: 'interrupted',
-        fallbackInfo,
+        assistantMessageId, conversationId: conversation.id, content: reply,
+        provider: actual.provider, model: actual.model, status: 'interrupted', fallbackInfo,
       });
       await env.DB.prepare('UPDATE conversations SET updated_at = ? WHERE id = ?').bind(now(), conversation.id).run();
     } else {
@@ -1425,16 +1288,11 @@ async function handleChatRequest(request, env, ctx = null, { stream = false } = 
           if (buffer.trim()) consumeLine(buffer.trim());
         }
         if (clientCancelled || upstreamAbort.signal.aborted) throw new ProviderError('Generation was stopped.', 499, 'cancelled');
-        if (!reply.trim()) throw new ProviderError(`${providerName} returned an empty response. Try another model or a shorter prompt.`, 502, 'empty_response');
+        if (!reply.trim()) throw new ProviderError(`${providerName} returned an empty response.`, 502, 'empty_response');
         await saveTurnOnce(async () => {
           await insertAssistantMessage(env, {
-            assistantMessageId,
-            conversationId: conversation.id,
-            content: reply,
-            provider: actual.provider,
-            model: actual.model,
-            status: 'complete',
-            fallbackInfo,
+            assistantMessageId, conversationId: conversation.id, content: reply,
+            provider: actual.provider, model: actual.model, status: 'complete', fallbackInfo,
           });
           if (actual.provider === provider && actual.model === selectedModel) {
             await env.DB.prepare('UPDATE conversations SET provider = ?, model = ?, updated_at = ? WHERE id = ?')
@@ -1443,6 +1301,7 @@ async function handleChatRequest(request, env, ctx = null, { stream = false } = 
             await env.DB.prepare('UPDATE conversations SET updated_at = ? WHERE id = ?').bind(now(), conversation.id).run();
           }
         });
+        await recordUsageEvent(env, { userId: user.id, provider: actual.provider, model: actual.model, feature: 'chat', keySource: actual.source, status: 'ok', latencyMs: Date.now() - startedAt });
         send({ type: 'done', usage });
       } catch (caught) {
         try { await persistInterruptedTurn(); } catch { /* keep stream error visible */ }
@@ -1464,7 +1323,7 @@ async function handleChatRequest(request, env, ctx = null, { stream = false } = 
       });
       if (ctx?.waitUntil) ctx.waitUntil(persistenceTask);
       if (upstreamReader) {
-        try { await upstreamReader.cancel(reason); } catch { /* provider may have closed first */ }
+        try { await upstreamReader.cancel(reason); } catch { /* closed */ }
       }
       try { await persistenceTask; } catch { /* logged above */ }
       request.signal.removeEventListener('abort', abortUpstream);
@@ -1485,36 +1344,71 @@ async function handleChatRequest(request, env, ctx = null, { stream = false } = 
   });
 }
 
-// Test a provider key or binding
-async function testProvider(request, env) {
+// Helper to create a checkpoint snapshot (references existing KV keys instead of duplicating blobs).
+async function createProjectCheckpoint(env, projectId, userId, label) {
+  const [memory, files] = await Promise.all([
+    env.DB.prepare('SELECT * FROM project_memory WHERE project_id = ?').bind(projectId).first(),
+    env.DB.prepare('SELECT * FROM files WHERE project_id = ? ORDER BY created_at ASC, rowid ASC').bind(projectId).all(),
+  ]);
+  const checkpointId = id();
+  const timestamp = now();
+  const savedFiles = (files.results || []).map(file => ({
+    id: file.id,
+    name: file.name,
+    content_type: file.content_type,
+    size: file.size,
+    r2_key: file.r2_key,
+    snapshotKey: file.r2_key,
+    created_at: file.created_at,
+    updated_at: file.updated_at,
+  }));
+  const state = { version: 3, memory: memory || {}, files: savedFiles };
+  const safeLabel = String(label || 'Manual checkpoint').slice(0, 100);
+  if (await hasMultiUserSchema(env)) {
+    await env.DB.prepare('INSERT INTO checkpoints (id, project_id, user_id, label, state_json, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(checkpointId, projectId, userId, safeLabel, JSON.stringify(state), timestamp).run();
+  } else {
+    await env.DB.prepare('INSERT INTO checkpoints (id, project_id, label, state_json, created_at) VALUES (?, ?, ?, ?, ?)')
+      .bind(checkpointId, projectId, safeLabel, JSON.stringify(state), timestamp).run();
+  }
+  await pruneProjectCheckpoints(env, projectId);
+  return { checkpoint: { id: checkpointId, label: safeLabel, created_at: timestamp }, filesIncluded: savedFiles.length };
+}
+
+async function testProvider(request, env, user) {
   const body = await readJson(request);
   const provider = body.provider || 'groq';
   if (!VALID_PROVIDERS.has(provider)) return json({ error: 'Unknown provider.' }, 400);
   const byokKeys = normalizeByokKeys(body.byokKeys || readByokFromHeader(request));
-  const testModel = body.model || getDefaultChatModel(provider, byokKeys);
-  const creds = getCredentialOptions(env, provider, byokKeys);
-  if (!creds.length) return json({ ok: false, error: `${providerLabelFor(provider, byokKeys)} has no API key or binding configured.` }, 400);
+  const vaultEntries = await listVaultEntries(env, user.id, { includeDecrypted: true });
+  const customEntries = await getCustomModelsForUser(env, user.id);
+  const allowServer = isOwnerOrAdmin(user) || env.PUBLIC_SERVER_KEYS !== 'false';
+  const creds = getCredentialOptions(env, provider, { byokKeys, vaultEntries, vaultKeyId: body.vaultKeyId || null, allowServerKeys: allowServer });
+  if (!creds.length) return json({ ok: false, error: `${providerLabelFor(provider, byokKeys, vaultEntries)} has no API key or binding configured.` }, 400);
+
+  const testModel = body.model || creds[0].custom?.model || getDefaultChatModel(provider, byokKeys, customEntries);
+  if (!testModel) return json({ ok: false, error: 'Specify a model ID to test.' }, 400);
 
   const candidate = { provider, model: testModel, key: creds[0].key, source: creds[0].source, custom: creds[0].custom || null };
   const started = Date.now();
   try {
-    const res = await executeProviderCall(
-      env,
-      candidate,
-      'auto',
-      'Reply with OK only.',
-      [{ role: 'user', content: 'Say OK.' }],
-      [],
-      { stream: false }
-    );
+    const res = await executeProviderCall(env, candidate, 'auto', 'Reply with OK only.', [{ role: 'user', content: 'Say OK.' }], [], { stream: false });
+    if (body.vaultKeyId && (await hasMultiUserSchema(env))) {
+      await env.DB.prepare("UPDATE api_key_vault SET status = 'valid', last_validated_at = ?, updated_at = ? WHERE id = ? AND user_id = ?")
+        .bind(now(), now(), body.vaultKeyId, user.id).run();
+    }
     return json({ ok: true, provider, model: testModel, keySource: candidate.source, latencyMs: Date.now() - started, preview: String(res.reply || '').slice(0, 40) });
   } catch (caught) {
     const error = caught instanceof ProviderError ? caught : new ProviderError(caught?.message || 'Test failed.', 502, 'test_failed');
+    if (body.vaultKeyId && (await hasMultiUserSchema(env))) {
+      await env.DB.prepare("UPDATE api_key_vault SET status = 'error', last_validated_at = ?, updated_at = ? WHERE id = ? AND user_id = ?")
+        .bind(now(), now(), body.vaultKeyId, user.id).run();
+    }
     return json({ ok: false, provider, model: testModel, status: error.status, error: summarizeProviderError(error), latencyMs: Date.now() - started }, 200);
   }
 }
 
-// API router
+// API router.
 async function routeApi(request, env, ctx = null) {
   const url = new URL(request.url);
   const path = url.pathname;
@@ -1523,65 +1417,481 @@ async function routeApi(request, env, ctx = null) {
     if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && !isSameOrigin(request)) {
       return json({ error: 'Cross-origin state-changing requests are not allowed.' }, 403);
     }
+
     const headerByok = readByokFromHeader(request);
+    const session = await getAuthSession(request, env);
+
+    // Public health check.
     if (path === '/api/health' && method === 'GET') {
+      const user = session?.user || null;
+      const vaultEntries = user?.id ? await listVaultEntries(env, user.id) : [];
+      const allowServer = !user || isOwnerOrAdmin(user) || env.PUBLIC_SERVER_KEYS !== 'false';
       return json({
         ok: true,
         app: env.APP_NAME || 'AITHERIX',
-        authRequired: Boolean(env.APP_PASSWORD),
-        providers: getProviderStatus(env, headerByok),
+        authRequired: Boolean(env.APP_PASSWORD || (await hasMultiUserSchema(env))),
+        providers: getProviderStatus(env, { byokKeys: headerByok, vaultEntries, allowServerKeys: allowServer }),
         databaseConfigured: Boolean(env.DB),
         fileStorageConfigured: Boolean(env.FILE_KV),
       });
     }
-    if (path === '/api/auth/status' && method === 'GET') return json({ authRequired: Boolean(env.APP_PASSWORD), authenticated: await authenticated(request, env) });
-    if (path === '/api/auth/login' && method === 'POST') return login(request, env);
-    if (path === '/api/auth/logout' && method === 'POST') {
-      const secure = url.protocol === 'https:' ? '; Secure' : '';
-      return json({ ok: true }, 200, { 'set-cookie': `maw_session=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0${secure}` });
+
+    // Auth routes (public + session management).
+    if (path.startsWith('/api/auth/')) {
+      const authRes = await handleAuthRoute(request, env, ctx, session);
+      if (authRes) return authRes;
     }
-    if (!(await authenticated(request, env))) return json({ error: 'Please sign in to continue.' }, 401);
-    if (path === '/api/providers' && method === 'GET') return json({ providers: getProviderStatus(env, headerByok) });
-    if (path === '/api/providers/test' && method === 'POST') return testProvider(request, env);
+
+    if (!session?.authenticated || !session.user) {
+      return json({ error: 'Please sign in to continue.' }, 401);
+    }
+    const user = session.user;
+
+    // ---- Providers & Models ----
+    if (path === '/api/providers' && method === 'GET') {
+      const vaultEntries = await listVaultEntries(env, user.id);
+      const allowServer = isOwnerOrAdmin(user) || env.PUBLIC_SERVER_KEYS !== 'false';
+      return json({ providers: getProviderStatus(env, { byokKeys: headerByok, vaultEntries, allowServerKeys: allowServer }) });
+    }
+    if (path === '/api/providers/test' && method === 'POST') return await testProvider(request, env, user);
+
     if (path === '/api/models' && method === 'GET') {
       const provider = url.searchParams.get('provider') || 'groq';
       if (!VALID_PROVIDERS.has(provider)) return json({ error: 'Unknown provider.' }, 400);
-      return json({ models: await getModels(provider, env, headerByok) });
+      const includePaid = url.searchParams.get('includePaid') === '1';
+      const vaultEntries = await listVaultEntries(env, user.id, { includeDecrypted: true });
+      return json({ models: await getModelsForUser(provider, env, user, { byokKeys: headerByok, vaultEntries, includePaid }) });
     }
+
+    // ---- Encrypted API Key Vault (multiple keys per provider, free or paid) ----
+    if (path === '/api/vault' && method === 'GET') {
+      requireDb(env);
+      return json({ keys: await listVaultEntries(env, user.id) });
+    }
+    if (path === '/api/vault' && method === 'POST') {
+      requireDb(env);
+      const body = await readJson(request);
+      const provider = String(body.provider || '').toLowerCase().trim();
+      const apiKey = String(body.apiKey || '').trim();
+      const label = String(body.label || PROVIDER_LABELS[provider] || provider).trim().slice(0, 60);
+      const baseUrl = String(body.baseUrl || '').trim().replace(/\/+$/, '');
+      const defaultModel = String(body.defaultModel || '').trim().slice(0, 140);
+      const models = Array.isArray(body.models)
+        ? body.models.map(m => String(m).trim().slice(0, 140)).filter(Boolean).slice(0, 50)
+        : (typeof body.models === 'string' ? body.models.split(',').map(m => m.trim().slice(0, 140)).filter(Boolean).slice(0, 50) : []);
+
+      if (!VAULT_PROVIDERS.has(provider)) return json({ error: 'Unsupported provider.' }, 400);
+      if (!apiKey || apiKey.length > 1024) return json({ error: 'Paste a valid API key.' }, 400);
+      if (provider === 'custom') {
+        if (!isSafeCustomBaseUrl(baseUrl)) return json({ error: 'Custom API Base URL must be a public https:// URL.' }, 400);
+        if (!defaultModel && !models.length) return json({ error: 'Add at least one model ID for your custom API.' }, 400);
+      } else if (baseUrl && !isSafeCustomBaseUrl(baseUrl)) {
+        return json({ error: 'Base URL must be a public https:// URL.' }, 400);
+      }
+
+      const vaultId = id();
+      const timestamp = now();
+      const aad = `${user.id}:${provider}:${vaultId}`;
+      const enc = await encryptApiKey(env, apiKey, aad);
+      await env.DB.prepare(`
+        INSERT INTO api_key_vault (id, user_id, provider, label, base_url, default_model, models_json, vision, encrypted_key, iv, key_version, last4, prefer, is_paid, enabled, status, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'saved', ?, ?)
+      `).bind(
+        vaultId, user.id, provider, label, baseUrl, defaultModel || models[0] || '', JSON.stringify(models),
+        body.vision ? 1 : 0, enc.encryptedKey, enc.iv, enc.keyVersion, enc.last4,
+        body.prefer !== false ? 1 : 0, body.isPaid ? 1 : 0, timestamp, timestamp
+      ).run();
+      return json({
+        key: {
+          id: vaultId, provider, label, baseUrl, defaultModel: defaultModel || models[0] || '', models,
+          vision: Boolean(body.vision), last4: enc.last4, prefer: body.prefer !== false,
+          isPaid: Boolean(body.isPaid), enabled: true, status: 'saved', createdAt: timestamp,
+        },
+      }, 201);
+    }
+
+    let match = path.match(/^\/api\/vault\/([^/]+)$/);
+    if (match && method === 'PATCH') {
+      requireDb(env);
+      const existing = await env.DB.prepare('SELECT * FROM api_key_vault WHERE id = ? AND user_id = ?').bind(match[1], user.id).first();
+      if (!existing) return json({ error: 'Saved API key not found.' }, 404);
+      const body = await readJson(request);
+      const label = body.label !== undefined ? String(body.label).trim().slice(0, 60) : existing.label;
+      const baseUrl = body.baseUrl !== undefined ? String(body.baseUrl).trim().replace(/\/+$/, '') : existing.base_url;
+      if (baseUrl && !isSafeCustomBaseUrl(baseUrl)) return json({ error: 'Base URL must be a public https:// URL.' }, 400);
+      const defaultModel = body.defaultModel !== undefined ? String(body.defaultModel).trim().slice(0, 140) : existing.default_model;
+      const modelsJson = body.models !== undefined
+        ? JSON.stringify((Array.isArray(body.models) ? body.models : String(body.models).split(',')).map(m => String(m).trim().slice(0, 140)).filter(Boolean).slice(0, 50))
+        : existing.models_json;
+      const prefer = body.prefer !== undefined ? (body.prefer ? 1 : 0) : existing.prefer;
+      const isPaid = body.isPaid !== undefined ? (body.isPaid ? 1 : 0) : existing.is_paid;
+      const enabled = body.enabled !== undefined ? (body.enabled ? 1 : 0) : existing.enabled;
+      const vision = body.vision !== undefined ? (body.vision ? 1 : 0) : existing.vision;
+
+      let encryptedKey = existing.encrypted_key;
+      let iv = existing.iv;
+      let last4 = existing.last4;
+      if (typeof body.apiKey === 'string' && body.apiKey.trim()) {
+        const enc = await encryptApiKey(env, body.apiKey.trim(), `${user.id}:${existing.provider}:${existing.id}`);
+        encryptedKey = enc.encryptedKey;
+        iv = enc.iv;
+        last4 = enc.last4;
+      }
+
+      await env.DB.prepare(`
+        UPDATE api_key_vault SET label=?, base_url=?, default_model=?, models_json=?, vision=?, encrypted_key=?, iv=?, last4=?, prefer=?, is_paid=?, enabled=?, updated_at=?
+        WHERE id = ? AND user_id = ?
+      `).bind(label, baseUrl, defaultModel, modelsJson, vision, encryptedKey, iv, last4, prefer, isPaid, enabled, now(), existing.id, user.id).run();
+      return json({ ok: true, last4 });
+    }
+    if (match && method === 'DELETE') {
+      requireDb(env);
+      await env.DB.prepare('DELETE FROM api_key_vault WHERE id = ? AND user_id = ?').bind(match[1], user.id).run();
+      return json({ ok: true });
+    }
+
+    // ---- Custom Models CRUD (add / modify / delete free & paid models) ----
+    if (path === '/api/custom-models' && method === 'GET') {
+      requireDb(env);
+      const rows = await getCustomModelsForUser(env, user.id);
+      const overrides = await getModelOverridesForUser(env, user.id);
+      return json({ models: rows, overrides });
+    }
+    if (path === '/api/custom-models' && method === 'POST') {
+      requireDb(env);
+      const body = await readJson(request);
+      const provider = String(body.provider || '').toLowerCase().trim();
+      const modelId = String(body.modelId || '').trim().slice(0, 140);
+      const displayName = String(body.displayName || modelId).trim().slice(0, 120);
+      const tier = ['free', 'paid', 'byok'].includes(body.tier) ? body.tier : 'free';
+      const kind = body.kind === 'image' ? 'image' : 'chat';
+      const maxTokens = Math.min(32768, Math.max(256, Number(body.maxTokens || 4096)));
+      const isGlobal = Boolean(body.global && isOwnerOrAdmin(user));
+      if (!VALID_PROVIDERS.has(provider) || !modelId) return json({ error: 'Provider and model ID are required.' }, 400);
+      const entryId = id();
+      const timestamp = now();
+      await env.DB.prepare(`
+        INSERT INTO custom_models (id, user_id, vault_key_id, provider, model_id, display_name, tier, kind, vision, reasoning, code, max_tokens, enabled, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+      `).bind(
+        entryId, isGlobal ? null : user.id, body.vaultKeyId || null, provider, modelId, displayName,
+        tier, kind, body.vision ? 1 : 0, body.reasoning ? 1 : 0, body.code !== false ? 1 : 0,
+        maxTokens, timestamp, timestamp
+      ).run();
+      return json({ model: { id: entryId, provider, model_id: modelId, display_name: displayName, tier, kind, vision: Boolean(body.vision), reasoning: Boolean(body.reasoning), code: body.code !== false, max_tokens: maxTokens, enabled: 1 } }, 201);
+    }
+    match = path.match(/^\/api\/custom-models\/([^/]+)$/);
+    if (match && method === 'PATCH') {
+      requireDb(env);
+      const existing = await env.DB.prepare('SELECT * FROM custom_models WHERE id = ?').bind(match[1]).first();
+      if (!existing) return json({ error: 'Model not found.' }, 404);
+      if (existing.user_id !== user.id && !(existing.user_id === null && isOwnerOrAdmin(user))) {
+        return json({ error: 'Forbidden.' }, 403);
+      }
+      const body = await readJson(request);
+      const displayName = body.displayName !== undefined ? String(body.displayName).trim().slice(0, 120) : existing.display_name;
+      const tier = ['free', 'paid', 'byok'].includes(body.tier) ? body.tier : existing.tier;
+      const kind = body.kind === 'image' ? 'image' : (body.kind === 'chat' ? 'chat' : existing.kind);
+      const vision = body.vision !== undefined ? (body.vision ? 1 : 0) : existing.vision;
+      const reasoning = body.reasoning !== undefined ? (body.reasoning ? 1 : 0) : existing.reasoning;
+      const code = body.code !== undefined ? (body.code ? 1 : 0) : existing.code;
+      const enabled = body.enabled !== undefined ? (body.enabled ? 1 : 0) : existing.enabled;
+      const maxTokens = body.maxTokens !== undefined ? Math.min(32768, Math.max(256, Number(body.maxTokens))) : existing.max_tokens;
+      await env.DB.prepare(
+        'UPDATE custom_models SET display_name=?, tier=?, kind=?, vision=?, reasoning=?, code=?, enabled=?, max_tokens=?, updated_at=? WHERE id = ?'
+      ).bind(displayName, tier, kind, vision, reasoning, code, enabled, maxTokens, now(), existing.id).run();
+      return json({ ok: true });
+    }
+    if (match && method === 'DELETE') {
+      requireDb(env);
+      const existing = await env.DB.prepare('SELECT * FROM custom_models WHERE id = ?').bind(match[1]).first();
+      if (!existing) return json({ error: 'Model not found.' }, 404);
+      if (existing.user_id !== user.id && !(existing.user_id === null && isOwnerOrAdmin(user))) {
+        return json({ error: 'Forbidden.' }, 403);
+      }
+      await env.DB.prepare('DELETE FROM custom_models WHERE id = ?').bind(existing.id).run();
+      return json({ ok: true });
+    }
+
+    // ---- Model Overrides (hide/rename/re-tier built-in free models) ----
+    if (path === '/api/model-overrides' && method === 'POST') {
+      requireDb(env);
+      const body = await readJson(request);
+      const provider = String(body.provider || '').toLowerCase().trim();
+      const modelId = String(body.modelId || '').trim();
+      if (!VALID_PROVIDERS.has(provider) || !modelId) return json({ error: 'Provider and modelId required.' }, 400);
+      const isGlobal = Boolean(body.global && isOwnerOrAdmin(user));
+      const ownerId = isGlobal ? null : user.id;
+      const existing = ownerId
+        ? await env.DB.prepare('SELECT id FROM model_overrides WHERE user_id = ? AND provider = ? AND model_id = ?').bind(ownerId, provider, modelId).first()
+        : await env.DB.prepare('SELECT id FROM model_overrides WHERE user_id IS NULL AND provider = ? AND model_id = ?').bind(provider, modelId).first();
+      if (existing) {
+        await env.DB.prepare('UPDATE model_overrides SET display_name=?, tier=?, hidden=?, updated_at=? WHERE id=?')
+          .bind(body.displayName || null, ['free', 'paid'].includes(body.tier) ? body.tier : null, body.hidden ? 1 : 0, now(), existing.id).run();
+      } else {
+        await env.DB.prepare('INSERT INTO model_overrides (id, user_id, provider, model_id, display_name, tier, hidden, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+          .bind(id(), ownerId, provider, modelId, body.displayName || null, ['free', 'paid'].includes(body.tier) ? body.tier : null, body.hidden ? 1 : 0, now()).run();
+      }
+      return json({ ok: true });
+    }
+
+    // ---- User Profile, Settings, Usage, Export, Delete ----
+    if (path === '/api/user/settings' && method === 'GET') {
+      return json({ settings: await getUserSettings(env, user.id) });
+    }
+    if (path === '/api/user/settings' && method === 'PUT') {
+      requireDb(env);
+      const body = await readJson(request);
+      const cur = await getUserSettings(env, user.id);
+      const prefProvider = VALID_PROVIDERS.has(body.preferredProvider) ? body.preferredProvider : cur.preferred_provider;
+      const prefModel = typeof body.preferredModel === 'string' ? body.preferredModel.slice(0, 140) : cur.preferred_model;
+      const effort = typeof body.effort === 'string' ? body.effort.slice(0, 20) : cur.effort;
+      const autoFallback = body.autoFallback !== undefined ? (body.autoFallback ? 1 : 0) : cur.auto_fallback;
+      const zeroCostMode = body.zeroCostMode !== undefined ? (body.zeroCostMode ? 1 : 0) : cur.zero_cost_mode;
+      const sysInst = body.systemInstructions !== undefined ? String(body.systemInstructions || '').slice(0, 2000) : cur.system_instructions;
+      const theme = body.theme === 'light' ? 'light' : (body.theme === 'dark' ? 'dark' : cur.theme);
+
+      await env.DB.prepare(`
+        INSERT INTO user_settings (user_id, preferred_provider, preferred_model, effort, auto_fallback, zero_cost_mode, system_instructions, theme, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(user_id) DO UPDATE SET
+          preferred_provider=excluded.preferred_provider,
+          preferred_model=excluded.preferred_model,
+          effort=excluded.effort,
+          auto_fallback=excluded.auto_fallback,
+          zero_cost_mode=excluded.zero_cost_mode,
+          system_instructions=excluded.system_instructions,
+          theme=excluded.theme,
+          updated_at=excluded.updated_at
+      `).bind(user.id, prefProvider, prefModel, effort, autoFallback, zeroCostMode, sysInst, theme, now()).run();
+      return json({ ok: true });
+    }
+
+    if (path === '/api/user/profile' && method === 'PATCH') {
+      requireDb(env);
+      const body = await readJson(request);
+      const name = String(body.name || '').trim().slice(0, 80);
+      if (!name) return json({ error: 'Display name is required.' }, 400);
+      await env.DB.prepare('UPDATE users SET name = ?, updated_at = ? WHERE id = ?').bind(name, now(), user.id).run();
+      return json({ ok: true, user: sanitizeUser({ ...user, name }) });
+    }
+
+    if (path === '/api/usage' && method === 'GET') {
+      requireDb(env);
+      const limit = getDailyServerLimit(env, user);
+      const todayServer = await countTodayServerRequests(env, user.id);
+      const byProvider = await env.DB.prepare(
+        'SELECT provider, model, key_source, COUNT(*) AS count FROM usage_events WHERE user_id = ? GROUP BY provider, model, key_source ORDER BY count DESC LIMIT 20'
+      ).bind(user.id).all();
+      const total = await env.DB.prepare('SELECT COUNT(*) AS count FROM usage_events WHERE user_id = ?').bind(user.id).first();
+      return json({
+        todayServerRequests: todayServer,
+        dailyServerLimit: Number.isFinite(limit) ? limit : null,
+        totalRequests: Number(total?.count || 0),
+        breakdown: byProvider.results || [],
+      });
+    }
+
+    if (path === '/api/user/export' && method === 'GET') {
+      requireDb(env);
+      const [projects, conversations, prompts] = await Promise.all([
+        env.DB.prepare('SELECT * FROM projects WHERE user_id = ?').bind(user.id).all(),
+        env.DB.prepare('SELECT * FROM conversations WHERE user_id = ?').bind(user.id).all(),
+        env.DB.prepare('SELECT * FROM prompts WHERE user_id = ?').bind(user.id).all(),
+      ]);
+      const data = { exportedAt: now(), user: sanitizeUser(user), projects: projects.results || [], conversations: conversations.results || [], prompts: prompts.results || [] };
+      return new Response(JSON.stringify(data, null, 2), {
+        status: 200,
+        headers: {
+          'content-type': 'application/json; charset=utf-8',
+          'content-disposition': 'attachment; filename="aitherix-export.json"',
+          ...SECURITY_HEADERS,
+        },
+      });
+    }
+
+    if (path === '/api/user/account' && method === 'DELETE') {
+      requireDb(env);
+      const files = await env.DB.prepare('SELECT id, r2_key, project_id FROM files WHERE user_id = ?').bind(user.id).all();
+      const checkpoints = await env.DB.prepare('SELECT * FROM checkpoints WHERE user_id = ?').bind(user.id).all();
+      const versionKeys = [];
+      for (const f of files.results || []) {
+        const vs = await env.DB.prepare('SELECT r2_key FROM file_versions WHERE file_id = ?').bind(f.id).all();
+        for (const v of vs.results || []) versionKeys.push(v.r2_key);
+      }
+      await env.DB.prepare('DELETE FROM projects WHERE user_id = ?').bind(user.id).run();
+      await env.DB.prepare('DELETE FROM users WHERE id = ?').bind(user.id).run();
+      for (const f of files.results || []) await deleteKvIfUnused(env, f.r2_key);
+      for (const k of versionKeys) await deleteKvIfUnused(env, k);
+      for (const cp of checkpoints.results || []) await deleteCheckpointFiles(env, cp);
+      return json({ ok: true }, 200, { 'set-cookie': clearSessionCookie(request) });
+    }
+
+    // ---- Admin overview (server-side role check) ----
+    if (path === '/api/admin/overview' && method === 'GET') {
+      requireDb(env);
+      if (!isOwnerOrAdmin(user)) return json({ error: 'Forbidden.' }, 403);
+      const [usersCount, activeSessions, recentUsers, recentLogins, usageTotals] = await Promise.all([
+        env.DB.prepare('SELECT COUNT(*) AS count FROM users').bind().first(),
+        env.DB.prepare('SELECT COUNT(*) AS count FROM sessions WHERE revoked_at IS NULL AND expires_at > ?').bind(Date.now()).first(),
+        env.DB.prepare('SELECT id, email, name, role, email_verified, status, created_at, last_login_at FROM users ORDER BY created_at DESC LIMIT 30').bind().all(),
+        env.DB.prepare('SELECT id, email, auth_method, success, reason, created_at FROM login_events ORDER BY created_at DESC LIMIT 30').bind().all(),
+        env.DB.prepare('SELECT provider, COUNT(*) AS count FROM usage_events GROUP BY provider ORDER BY count DESC').bind().all(),
+      ]);
+      return json({
+        usersCount: Number(usersCount?.count || 0),
+        activeSessions: Number(activeSessions?.count || 0),
+        recentUsers: recentUsers.results || [],
+        recentLogins: recentLogins.results || [],
+        usageTotals: usageTotals.results || [],
+      });
+    }
+
+    // ---- Prompt Library ----
+    if (path === '/api/prompts' && method === 'GET') {
+      requireDb(env);
+      const rows = await env.DB.prepare('SELECT * FROM prompts WHERE user_id = ? ORDER BY updated_at DESC').bind(user.id).all();
+      return json({ prompts: rows.results || [] });
+    }
+    if (path === '/api/prompts' && method === 'POST') {
+      requireDb(env);
+      const body = await readJson(request);
+      const title = String(body.title || '').trim().slice(0, 90);
+      const category = String(body.category || 'General').trim().slice(0, 32);
+      const content = String(body.content || '').trim().slice(0, 8000);
+      if (!title || !content) return json({ error: 'Title and prompt content are required.' }, 400);
+      const promptId = id();
+      const timestamp = now();
+      await env.DB.prepare('INSERT INTO prompts (id, user_id, title, category, content, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .bind(promptId, user.id, title, category, content, timestamp, timestamp).run();
+      return json({ prompt: { id: promptId, title, category, content, created_at: timestamp, updated_at: timestamp } }, 201);
+    }
+    match = path.match(/^\/api\/prompts\/([^/]+)$/);
+    if (match && method === 'PATCH') {
+      requireDb(env);
+      const body = await readJson(request);
+      await env.DB.prepare('UPDATE prompts SET title=COALESCE(?, title), category=COALESCE(?, category), content=COALESCE(?, content), updated_at=? WHERE id=? AND user_id=?')
+        .bind(body.title?.trim().slice(0, 90) || null, body.category?.trim().slice(0, 32) || null, body.content?.trim().slice(0, 8000) || null, now(), match[1], user.id).run();
+      return json({ ok: true });
+    }
+    if (match && method === 'DELETE') {
+      requireDb(env);
+      await env.DB.prepare('DELETE FROM prompts WHERE id = ? AND user_id = ?').bind(match[1], user.id).run();
+      return json({ ok: true });
+    }
+
+    // ---- Global Search (titles, messages, files) ----
+    if (path === '/api/search' && method === 'GET') {
+      requireDb(env);
+      const q = String(url.searchParams.get('q') || '').trim();
+      if (q.length < 2) return json({ conversations: [], messages: [], files: [] });
+      const like = `%${q}%`;
+      const [convRows, msgRows, fileRows] = await Promise.all([
+        env.DB.prepare('SELECT id, project_id, title, updated_at FROM conversations WHERE user_id = ? AND title LIKE ? ORDER BY updated_at DESC LIMIT 15').bind(user.id, like).all(),
+        env.DB.prepare(`
+          SELECT m.id, m.conversation_id, m.role, substr(m.content, 1, 220) AS snippet, c.title AS conversation_title, c.project_id
+          FROM messages m
+          JOIN conversations c ON c.id = m.conversation_id
+          WHERE c.user_id = ? AND m.content LIKE ?
+          ORDER BY m.created_at DESC LIMIT 20
+        `).bind(user.id, like).all(),
+        env.DB.prepare('SELECT id, project_id, name, size, updated_at FROM files WHERE user_id = ? AND name LIKE ? ORDER BY updated_at DESC LIMIT 15').bind(user.id, like).all(),
+      ]);
+      return json({
+        conversations: convRows.results || [],
+        messages: msgRows.results || [],
+        files: fileRows.results || [],
+      });
+    }
+
+    // ---- Image generation direct route ----
     if (path === '/api/images/generate' && method === 'POST') {
       requireDb(env);
       const body = await readJson(request);
       const prompt = String(body.prompt || '').trim();
       const projectId = body.projectId;
       if (!projectId || !prompt) return json({ error: 'Project and image prompt are required.' }, 400);
-      if (!(await getProject(env, projectId))) return json({ error: 'Project not found.' }, 404);
+      if (!(await getProjectForUser(env, projectId, user))) return json({ error: 'Project not found.' }, 404);
       const byokKeys = normalizeByokKeys(body.byokKeys || headerByok);
+      const vaultEntries = await listVaultEntries(env, user.id, { includeDecrypted: true });
+      const dailyLimit = getDailyServerLimit(env, user);
+      const usedToday = Number.isFinite(dailyLimit) ? await countTodayServerRequests(env, user.id) : 0;
+      const allowServer = (isOwnerOrAdmin(user) || env.PUBLIC_SERVER_KEYS !== 'false') && usedToday < dailyLimit;
       const gen = await generateImageWithProviders(env, prompt, {
-        preferredProvider: body.provider || '',
-        preferredModel: body.model || '',
-        byokKeys,
+        preferredProvider: body.provider || '', preferredModel: body.model || '',
+        byokKeys, vaultEntries, allowServerKeys: allowServer,
       });
-      const file = await saveGeneratedImageFile(env, projectId, prompt, gen.bytes, gen.contentType);
-      return json({ file, provider: gen.provider, providerName: providerLabelFor(gen.provider, byokKeys), model: gen.model, keySource: gen.keySource, attempts: gen.attempts }, 201);
+      const file = await saveGeneratedImageFile(env, projectId, user.id, prompt, gen.bytes, gen.contentType);
+      await recordUsageEvent(env, { userId: user.id, provider: gen.provider, model: gen.model, feature: 'image', keySource: gen.keySource, status: 'ok' });
+      return json({ file, provider: gen.provider, providerName: providerLabelFor(gen.provider, byokKeys, vaultEntries), model: gen.model, keySource: gen.keySource, attempts: gen.attempts }, 201);
     }
+
+    // ---- Multi-model compare (Arena) ----
+    if (path === '/api/chat/compare' && method === 'POST') {
+      requireDb(env);
+      const body = await readJson(request);
+      const prompt = String(body.prompt || '').trim();
+      const projectId = body.projectId;
+      const targets = Array.isArray(body.targets) ? body.targets.slice(0, 3) : [];
+      if (!projectId || !prompt || targets.length < 2) return json({ error: 'Project, prompt, and at least 2 models are required.' }, 400);
+      const project = await getProjectForUser(env, projectId, user);
+      if (!project) return json({ error: 'Project not found.' }, 404);
+
+      const vaultEntries = await listVaultEntries(env, user.id, { includeDecrypted: true });
+      const userSettings = await getUserSettings(env, user.id);
+      const systemPrompt = await buildSystemPrompt(env, project, userSettings);
+      const dailyLimit = getDailyServerLimit(env, user);
+      const usedToday = Number.isFinite(dailyLimit) ? await countTodayServerRequests(env, user.id) : 0;
+      const allowServer = (isOwnerOrAdmin(user) || env.PUBLIC_SERVER_KEYS !== 'false') && usedToday < dailyLimit;
+
+      const results = await Promise.all(targets.map(async t => {
+        const prov = t.provider;
+        const mod = t.model;
+        const started = Date.now();
+        if (!VALID_PROVIDERS.has(prov) || !mod) return { provider: prov, model: mod, error: 'Invalid model.' };
+        const creds = getCredentialOptions(env, prov, { byokKeys: headerByok, vaultEntries, allowServerKeys: allowServer });
+        if (!creds.length) return { provider: prov, model: mod, error: `${PROVIDER_LABELS[prov] || prov} has no API key configured.` };
+        try {
+          const out = await executeProviderCall(env, { provider: prov, model: mod, key: creds[0].key, custom: creds[0].custom || null }, 'auto', systemPrompt, [{ role: 'user', content: prompt }], [], { stream: false });
+          await recordUsageEvent(env, { userId: user.id, provider: prov, model: mod, feature: 'compare', keySource: creds[0].source, status: 'ok', latencyMs: Date.now() - started });
+          return { provider: prov, providerName: providerLabelFor(prov, headerByok, vaultEntries), model: mod, reply: out.reply, latencyMs: Date.now() - started, keySource: creds[0].source };
+        } catch (err) {
+          return { provider: prov, providerName: providerLabelFor(prov, headerByok, vaultEntries), model: mod, error: summarizeProviderError(err), latencyMs: Date.now() - started };
+        }
+      }));
+      return json({ results });
+    }
+
+    // ---- Projects ----
     if (path === '/api/projects' && method === 'GET') {
       requireDb(env);
-      const rows = await env.DB.prepare('SELECT * FROM projects ORDER BY updated_at DESC, rowid DESC').all();
+      const rows = (await hasMultiUserSchema(env))
+        ? await env.DB.prepare('SELECT * FROM projects WHERE user_id = ? ORDER BY updated_at DESC, rowid DESC').bind(user.id).all()
+        : await env.DB.prepare('SELECT * FROM projects ORDER BY updated_at DESC, rowid DESC').all();
       return json({ projects: rows.results || [] });
     }
     if (path === '/api/projects' && method === 'POST') {
       requireDb(env);
       const body = await readJson(request);
-      const projectId = id(); const timestamp = now();
+      const projectId = id();
+      const timestamp = now();
       const name = String(body.name || 'Untitled project').trim().slice(0, 90) || 'Untitled project';
-      await env.DB.prepare('INSERT INTO projects (id, name, description, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').bind(projectId, name, String(body.description || '').slice(0, 2000), timestamp, timestamp).run();
+      const desc = String(body.description || '').slice(0, 2000);
+      if (await hasMultiUserSchema(env)) {
+        await env.DB.prepare('INSERT INTO projects (id, user_id, name, description, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+          .bind(projectId, user.id, name, desc, timestamp, timestamp).run();
+      } else {
+        await env.DB.prepare('INSERT INTO projects (id, name, description, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
+          .bind(projectId, name, desc, timestamp, timestamp).run();
+      }
       await env.DB.prepare('INSERT INTO project_memory (project_id, updated_at) VALUES (?, ?)').bind(projectId, timestamp).run();
-      return json({ project: { id: projectId, name, description: body.description || '', created_at: timestamp, updated_at: timestamp } }, 201);
+      return json({ project: { id: projectId, name, description: desc, created_at: timestamp, updated_at: timestamp } }, 201);
     }
-    let match = path.match(/^\/api\/projects\/([^/]+)$/);
+
+    match = path.match(/^\/api\/projects\/([^/]+)$/);
     if (match && method === 'PATCH') {
       requireDb(env);
-      const existing = await getProject(env, match[1]);
+      const existing = await getProjectForUser(env, match[1], user);
       if (!existing) return json({ error: 'Project not found.' }, 404);
       const body = await readJson(request);
       let nextName = null;
@@ -1595,68 +1905,99 @@ async function routeApi(request, env, ctx = null) {
     }
     if (match && method === 'DELETE') {
       requireDb(env);
+      const existing = await getProjectForUser(env, match[1], user);
+      if (!existing) return json({ ok: true });
       const files = await env.DB.prepare('SELECT id, r2_key FROM files WHERE project_id = ?').bind(match[1]).all();
+      const versionKeys = [];
       for (const file of files.results || []) {
-        await deleteStoredFile(env, file.r2_key);
         const versions = await env.DB.prepare('SELECT r2_key FROM file_versions WHERE file_id = ?').bind(file.id).all();
-        for (const version of versions.results || []) await deleteStoredFile(env, version.r2_key);
+        for (const v of versions.results || []) versionKeys.push(v.r2_key);
       }
       const checkpoints = await env.DB.prepare('SELECT * FROM checkpoints WHERE project_id = ?').bind(match[1]).all();
-      for (const checkpoint of checkpoints.results || []) await deleteCheckpointFiles(env, checkpoint);
       await env.DB.prepare('DELETE FROM projects WHERE id = ?').bind(match[1]).run();
+      for (const file of files.results || []) await deleteKvIfUnused(env, file.r2_key);
+      for (const key of versionKeys) await deleteKvIfUnused(env, key);
+      for (const cp of checkpoints.results || []) await deleteCheckpointFiles(env, cp);
       return json({ ok: true });
     }
+
+    // ---- Conversations & Messages ----
     match = path.match(/^\/api\/projects\/([^/]+)\/conversations$/);
     if (match && method === 'GET') {
       requireDb(env);
+      if (!(await getProjectForUser(env, match[1], user))) return json({ error: 'Project not found.' }, 404);
       const rows = await env.DB.prepare('SELECT * FROM conversations WHERE project_id = ? ORDER BY updated_at DESC, rowid DESC').bind(match[1]).all();
       return json({ conversations: rows.results || [] });
     }
     if (match && method === 'POST') {
       requireDb(env);
-      if (!(await getProject(env, match[1]))) return json({ error: 'Project not found.' }, 404);
+      if (!(await getProjectForUser(env, match[1], user))) return json({ error: 'Project not found.' }, 404);
       const body = await readJson(request);
       const provider = VALID_PROVIDERS.has(body.provider) ? body.provider : 'groq';
       const model = typeof body.model === 'string' && body.model.trim() ? body.model.trim().slice(0, 140) : getDefaultChatModel(provider, headerByok);
-      const conversationId = id(); const timestamp = now();
-      await env.DB.prepare('INSERT INTO conversations (id, project_id, title, provider, model, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        .bind(conversationId, match[1], 'New chat', provider, model, timestamp, timestamp).run();
+      const conversationId = id();
+      const timestamp = now();
+      if (await hasMultiUserSchema(env)) {
+        await env.DB.prepare('INSERT INTO conversations (id, project_id, user_id, title, provider, model, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+          .bind(conversationId, match[1], user.id, 'New chat', provider, model, timestamp, timestamp).run();
+      } else {
+        await env.DB.prepare('INSERT INTO conversations (id, project_id, title, provider, model, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+          .bind(conversationId, match[1], 'New chat', provider, model, timestamp, timestamp).run();
+      }
       return json({ conversation: { id: conversationId, project_id: match[1], title: 'New chat', provider, model, created_at: timestamp, updated_at: timestamp } }, 201);
     }
+
     match = path.match(/^\/api\/conversations\/([^/]+)$/);
     if (match && method === 'PATCH') {
       requireDb(env);
+      const existing = await getConversationForUser(env, match[1], user);
+      if (!existing) return json({ error: 'Conversation not found.' }, 404);
       const body = await readJson(request);
       const title = String(body.title || '').trim().slice(0, 120);
       if (!title) return json({ error: 'Conversation title is required.' }, 400);
-      const existing = await env.DB.prepare('SELECT id FROM conversations WHERE id = ?').bind(match[1]).first();
-      if (!existing) return json({ error: 'Conversation not found.' }, 404);
       await env.DB.prepare('UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?').bind(title, now(), match[1]).run();
       return json({ ok: true, title });
     }
     if (match && method === 'DELETE') {
       requireDb(env);
-      await env.DB.prepare('DELETE FROM conversations WHERE id = ?').bind(match[1]).run();
+      const existing = await getConversationForUser(env, match[1], user);
+      if (existing) await env.DB.prepare('DELETE FROM conversations WHERE id = ?').bind(match[1]).run();
       return json({ ok: true });
     }
+
     match = path.match(/^\/api\/conversations\/([^/]+)\/messages$/);
     if (match && method === 'GET') {
       requireDb(env);
+      if (!(await getConversationForUser(env, match[1], user))) return json({ error: 'Conversation not found.' }, 404);
       const rows = await env.DB.prepare('SELECT * FROM messages WHERE conversation_id = ? ORDER BY created_at ASC, rowid ASC').bind(match[1]).all();
       return json({ messages: rows.results || [] });
     }
+
     match = path.match(/^\/api\/conversations\/([^/]+)\/messages\/([^/]+)$/);
     if (match && method === 'DELETE') {
       requireDb(env);
+      if (!(await getConversationForUser(env, match[1], user))) return json({ error: 'Conversation not found.' }, 404);
       await env.DB.prepare('DELETE FROM messages WHERE id = ? AND conversation_id = ?').bind(match[2], match[1]).run();
       return json({ ok: true });
     }
-    if (path === '/api/chat/stream' && method === 'POST') return handleChatRequest(request, env, ctx, { stream: true });
-    if (path === '/api/chat' && method === 'POST') return handleChatRequest(request, env, ctx, { stream: false });
+    if (match && method === 'PATCH') {
+      requireDb(env);
+      if (!(await getConversationForUser(env, match[1], user))) return json({ error: 'Conversation not found.' }, 404);
+      const body = await readJson(request);
+      const content = String(body.content || '').trim();
+      if (!content) return json({ error: 'Message content cannot be empty.' }, 400);
+      await env.DB.prepare('UPDATE messages SET content = ? WHERE id = ? AND conversation_id = ?').bind(content, match[2], match[1]).run();
+      return json({ ok: true });
+    }
+
+    if (path === '/api/chat/stream' && method === 'POST') return await handleChatRequest(request, env, ctx, user, { stream: true });
+    if (path === '/api/chat' && method === 'POST') return await handleChatRequest(request, env, ctx, user, { stream: false });
+
+    // ---- Project Memory & Auto-Fill ----
     match = path.match(/^\/api\/projects\/([^/]+)\/memory$/);
     if (match && method === 'GET') {
       requireDb(env);
-      if (!(await getProject(env, match[1]))) return json({ error: 'Project not found.' }, 404);
+      if (!(await getProjectForUser(env, match[1], user))) return json({ error: 'Project not found.' }, 404);
       let memory = await env.DB.prepare('SELECT * FROM project_memory WHERE project_id = ?').bind(match[1]).first();
       if (!memory) {
         await env.DB.prepare('INSERT INTO project_memory (project_id, updated_at) VALUES (?, ?)').bind(match[1], now()).run();
@@ -1666,7 +2007,7 @@ async function routeApi(request, env, ctx = null) {
     }
     if (match && method === 'PUT') {
       requireDb(env);
-      if (!(await getProject(env, match[1]))) return json({ error: 'Project not found.' }, 404);
+      if (!(await getProjectForUser(env, match[1], user))) return json({ error: 'Project not found.' }, 404);
       const body = await readJson(request);
       await env.DB.prepare(`INSERT INTO project_memory (project_id, summary, current_task, completed_json, decisions_json, next_steps_json, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -1674,65 +2015,118 @@ async function routeApi(request, env, ctx = null) {
         .bind(match[1], String(body.summary || '').slice(0, 12000), String(body.currentTask || '').slice(0, 2000), JSON.stringify(Array.isArray(body.completed) ? body.completed.slice(0, 100) : []), JSON.stringify(Array.isArray(body.decisions) ? body.decisions.slice(0, 100) : []), JSON.stringify(Array.isArray(body.nextSteps) ? body.nextSteps.slice(0, 100) : []), now()).run();
       return json({ ok: true });
     }
+
+    match = path.match(/^\/api\/projects\/([^/]+)\/memory\/autofill$/);
+    if (match && method === 'POST') {
+      requireDb(env);
+      const project = await getProjectForUser(env, match[1], user);
+      if (!project) return json({ error: 'Project not found.' }, 404);
+      const body = await readJson(request);
+      const conv = body.conversationId
+        ? await getConversationForUser(env, body.conversationId, user)
+        : await env.DB.prepare('SELECT * FROM conversations WHERE project_id = ? ORDER BY updated_at DESC LIMIT 1').bind(project.id).first();
+      if (!conv) return json({ error: 'Start a chat first before auto-filling Project Brain.' }, 400);
+      const msgs = await env.DB.prepare('SELECT role, content FROM messages WHERE conversation_id = ? ORDER BY created_at DESC LIMIT 20').bind(conv.id).all();
+      const transcript = (msgs.results || []).reverse().map(m => `${m.role.toUpperCase()}: ${String(m.content || '').slice(0, 1200)}`).join('\n\n');
+      if (!transcript) return json({ error: 'No messages found in this chat.' }, 400);
+
+      const vaultEntries = await listVaultEntries(env, user.id, { includeDecrypted: true });
+      const allowServer = isOwnerOrAdmin(user) || env.PUBLIC_SERVER_KEYS !== 'false';
+      const candidates = buildChatCandidates(env, body.provider || 'groq', body.model || getDefaultChatModel('groq'), { autoFallback: true, byokKeys: headerByok, vaultEntries, allowServerKeys: allowServer, zeroCostMode: true });
+      if (!candidates.length) return json({ error: 'No AI provider available to summarize.' }, 503);
+
+      const prompt = `Summarize this project conversation into JSON ONLY with keys: summary (string), currentTask (string), completed (array of short strings), decisions (array of short strings), nextSteps (array of short strings). No markdown fences.\n\nCONVERSATION:\n${transcript}`;
+      for (const c of candidates) {
+        try {
+          const out = await executeProviderCall(env, c, 'auto', 'Return strictly valid JSON only.', [{ role: 'user', content: prompt }], [], { stream: false });
+          const cleaned = out.reply.replace(/^```json?\s*/i, '').replace(/```\s*$/, '').trim();
+          const parsed = JSON.parse(cleaned);
+          return json({
+            memory: {
+              summary: String(parsed.summary || '').slice(0, 12000),
+              currentTask: String(parsed.currentTask || '').slice(0, 2000),
+              completed: Array.isArray(parsed.completed) ? parsed.completed.map(String).slice(0, 50) : [],
+              decisions: Array.isArray(parsed.decisions) ? parsed.decisions.map(String).slice(0, 50) : [],
+              nextSteps: Array.isArray(parsed.nextSteps) ? parsed.nextSteps.map(String).slice(0, 50) : [],
+            },
+          });
+        } catch { /* try next candidate */ }
+      }
+      return json({ error: 'Could not auto-fill notes from this conversation.' }, 502);
+    }
+
+    // ---- Files ----
     match = path.match(/^\/api\/projects\/([^/]+)\/files$/);
     if (match && method === 'GET') {
       requireDb(env);
+      if (!(await getProjectForUser(env, match[1], user))) return json({ error: 'Project not found.' }, 404);
       const rows = await env.DB.prepare('SELECT id, project_id, name, content_type, size, created_at, updated_at FROM files WHERE project_id = ? ORDER BY updated_at DESC, rowid DESC').bind(match[1]).all();
       return json({ files: rows.results || [] });
     }
     if (match && method === 'POST') {
       requireDb(env);
-      if (!(await getProject(env, match[1]))) return json({ error: 'Project not found.' }, 404);
+      if (!(await getProjectForUser(env, match[1], user))) return json({ error: 'Project not found.' }, 404);
       const form = await request.formData();
       const file = form.get('file');
       if (!(file instanceof File)) return json({ error: 'Choose a file to upload.' }, 400);
       const maxBytes = Math.min(24, Math.max(1, Number(env.MAX_UPLOAD_MB || 8))) * 1024 * 1024;
       if (file.size > maxBytes) return json({ error: `File exceeds the ${Math.round(maxBytes / 1024 / 1024)} MB upload limit.` }, 413);
-      const fileId = id(); const key = newFileKey(match[1], fileId, 'upload'); const timestamp = now();
+      const fileId = id();
+      const key = newFileKey(match[1], fileId, 'upload');
+      const timestamp = now();
       const contentType = file.type || 'application/octet-stream';
       const fileName = safeName(file.name);
       await putStoredFile(env, key, new Uint8Array(await file.arrayBuffer()), contentType);
       try {
-        await env.DB.prepare('INSERT INTO files (id, project_id, name, content_type, size, r2_key, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-          .bind(fileId, match[1], fileName, contentType, file.size, key, timestamp, timestamp).run();
+        if (await hasMultiUserSchema(env)) {
+          await env.DB.prepare('INSERT INTO files (id, project_id, user_id, name, content_type, size, r2_key, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            .bind(fileId, match[1], user.id, fileName, contentType, file.size, key, timestamp, timestamp).run();
+        } else {
+          await env.DB.prepare('INSERT INTO files (id, project_id, name, content_type, size, r2_key, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+            .bind(fileId, match[1], fileName, contentType, file.size, key, timestamp, timestamp).run();
+        }
       } catch (error) {
         await deleteStoredFile(env, key).catch(() => {});
         throw error;
       }
       return json({ file: { id: fileId, project_id: match[1], name: fileName, content_type: contentType, size: file.size, created_at: timestamp, updated_at: timestamp } }, 201);
     }
+
     match = path.match(/^\/api\/files\/([^/]+)\/download$/);
     if (match && method === 'GET') {
       requireDb(env);
-      const file = await env.DB.prepare('SELECT * FROM files WHERE id = ?').bind(match[1]).first();
+      const file = await getFileForUser(env, match[1], user);
       if (!file) return json({ error: 'File not found.' }, 404);
       const object = await getStoredFile(env, file.r2_key);
       if (!object) return json({ error: 'Stored file is missing.' }, 404);
       const inline = url.searchParams.get('inline') === '1' && /^image\/(png|jpeg|jpg|webp|gif)$/i.test(file.content_type || '');
-      const headers = {
-        'content-type': file.content_type || 'application/octet-stream',
-        'content-length': String(file.size),
-        'content-disposition': inline ? `inline; filename="${safeName(file.name)}"` : contentDisposition(file.name),
-        'cache-control': 'private, max-age=3600',
-        ...SECURITY_HEADERS,
-      };
-      return new Response(object.body, { headers });
+      return new Response(object.body, {
+        headers: {
+          'content-type': file.content_type || 'application/octet-stream',
+          'content-length': String(file.size),
+          'content-disposition': inline ? `inline; filename="${safeName(file.name)}"` : contentDisposition(file.name),
+          'cache-control': 'private, max-age=3600',
+          ...SECURITY_HEADERS,
+        },
+      });
     }
+
     match = path.match(/^\/api\/files\/([^/]+)\/content$/);
     if (match && method === 'GET') {
       requireDb(env);
-      const file = await env.DB.prepare('SELECT * FROM files WHERE id = ?').bind(match[1]).first();
+      const file = await getFileForUser(env, match[1], user);
       if (!file) return json({ error: 'File not found.' }, 404);
       if (!isTextLike(file.name, file.content_type)) return json({ error: 'This file type is stored for download but cannot be opened in the text editor.' }, 415);
       const object = await getStoredFile(env, file.r2_key);
       if (!object) return json({ error: 'Stored file is missing.' }, 404);
       return json({ content: await object.text(), file: { id: file.id, name: file.name, content_type: file.content_type } });
     }
+
     match = path.match(/^\/api\/files\/([^/]+)$/);
     if (match && method === 'PUT') {
       requireDb(env);
       const body = await readJson(request);
-      const file = await env.DB.prepare('SELECT * FROM files WHERE id = ?').bind(match[1]).first();
+      const file = await getFileForUser(env, match[1], user);
       if (!file) return json({ error: 'File not found.' }, 404);
       if (!isTextLike(file.name, file.content_type)) return json({ error: 'Only text and code files can be edited here.' }, 415);
       const content = String(body.content || '');
@@ -1750,31 +2144,34 @@ async function routeApi(request, env, ctx = null) {
         await deleteStoredFile(env, newKey).catch(() => {});
         throw error;
       }
-      await pruneFileVersions(env, file.id);
+      await pruneFileVersions(env, file.id, file.project_id);
       return json({ ok: true, size: contentBytes });
     }
     if (match && method === 'DELETE') {
       requireDb(env);
-      const file = await env.DB.prepare('SELECT * FROM files WHERE id = ?').bind(match[1]).first();
+      const file = await getFileForUser(env, match[1], user);
       if (file) {
         const versions = await env.DB.prepare('SELECT r2_key FROM file_versions WHERE file_id = ?').bind(file.id).all();
-        for (const version of versions.results || []) await deleteStoredFile(env, version.r2_key);
-        await deleteStoredFile(env, file.r2_key);
         await env.DB.prepare('DELETE FROM files WHERE id = ?').bind(file.id).run();
+        await deleteKvIfUnused(env, file.r2_key, file.project_id);
+        for (const v of versions.results || []) await deleteKvIfUnused(env, v.r2_key, file.project_id);
       }
       return json({ ok: true });
     }
+
     match = path.match(/^\/api\/files\/([^/]+)\/versions$/);
     if (match && method === 'GET') {
       requireDb(env);
+      const file = await getFileForUser(env, match[1], user);
+      if (!file) return json({ error: 'File not found.' }, 404);
       const versions = await env.DB.prepare('SELECT id, created_at FROM file_versions WHERE file_id = ? ORDER BY created_at DESC, rowid DESC').bind(match[1]).all();
       return json({ versions: versions.results || [] });
     }
     match = path.match(/^\/api\/files\/([^/]+)\/restore\/([^/]+)$/);
     if (match && method === 'POST') {
       requireDb(env);
-      const file = await env.DB.prepare('SELECT * FROM files WHERE id = ?').bind(match[1]).first();
-      const version = await env.DB.prepare('SELECT * FROM file_versions WHERE id = ? AND file_id = ?').bind(match[2], match[1]).first();
+      const file = await getFileForUser(env, match[1], user);
+      const version = file ? await env.DB.prepare('SELECT * FROM file_versions WHERE id = ? AND file_id = ?').bind(match[2], match[1]).first() : null;
       if (!file || !version) return json({ error: 'File version not found.' }, 404);
       const restored = await getStoredFile(env, version.r2_key);
       if (!restored) return json({ error: 'Backup content is missing.' }, 404);
@@ -1792,122 +2189,115 @@ async function routeApi(request, env, ctx = null) {
         await deleteStoredFile(env, newKey).catch(() => {});
         throw error;
       }
-      await pruneFileVersions(env, file.id);
+      await pruneFileVersions(env, file.id, file.project_id);
       return json({ ok: true });
     }
+
     if (path === '/api/files/generated' && method === 'POST') {
       requireDb(env);
       const body = await readJson(request);
       if (!body.projectId || !body.name) return json({ error: 'Project and filename are required.' }, 400);
-      if (!(await getProject(env, body.projectId))) return json({ error: 'Project not found.' }, 404);
-      const fileName = safeName(body.name); const content = String(body.content || '');
+      if (!(await getProjectForUser(env, body.projectId, user))) return json({ error: 'Project not found.' }, 404);
+      const fileName = safeName(body.name);
+      const content = String(body.content || '');
       const contentBytes = new TextEncoder().encode(content).length;
       const maxBytes = Math.min(24, Math.max(1, Number(env.MAX_UPLOAD_MB || 8))) * 1024 * 1024;
       if (contentBytes > maxBytes) return json({ error: `File exceeds the ${Math.round(maxBytes / 1024 / 1024)} MB limit.` }, 413);
-      const fileId = id(); const key = newFileKey(body.projectId, fileId, 'generated'); const timestamp = now();
+      const fileId = id();
+      const key = newFileKey(body.projectId, fileId, 'generated');
+      const timestamp = now();
       const contentType = body.contentType || 'text/plain; charset=utf-8';
       await putStoredFile(env, key, content, contentType);
       try {
-        await env.DB.prepare('INSERT INTO files (id, project_id, name, content_type, size, r2_key, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-          .bind(fileId, body.projectId, fileName, contentType, contentBytes, key, timestamp, timestamp).run();
+        if (await hasMultiUserSchema(env)) {
+          await env.DB.prepare('INSERT INTO files (id, project_id, user_id, name, content_type, size, r2_key, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            .bind(fileId, body.projectId, user.id, fileName, contentType, contentBytes, key, timestamp, timestamp).run();
+        } else {
+          await env.DB.prepare('INSERT INTO files (id, project_id, name, content_type, size, r2_key, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+            .bind(fileId, body.projectId, fileName, contentType, contentBytes, key, timestamp, timestamp).run();
+        }
       } catch (error) {
         await deleteStoredFile(env, key).catch(() => {});
         throw error;
       }
       return json({ file: { id: fileId, name: fileName, content_type: contentType, size: contentBytes } }, 201);
     }
+
+    // ---- Checkpoints (ref-counted KV + auto-backup before restore) ----
     match = path.match(/^\/api\/projects\/([^/]+)\/checkpoints$/);
     if (match && method === 'GET') {
       requireDb(env);
+      if (!(await getProjectForUser(env, match[1], user))) return json({ error: 'Project not found.' }, 404);
       const result = await env.DB.prepare('SELECT id, label, created_at FROM checkpoints WHERE project_id = ? ORDER BY created_at DESC, rowid DESC').bind(match[1]).all();
       return json({ checkpoints: result.results || [] });
     }
     if (match && method === 'POST') {
       requireDb(env);
-      const projectId = match[1];
-      if (!(await getProject(env, projectId))) return json({ error: 'Project not found.' }, 404);
-      const [memory, files] = await Promise.all([
-        env.DB.prepare('SELECT * FROM project_memory WHERE project_id = ?').bind(projectId).first(),
-        env.DB.prepare('SELECT * FROM files WHERE project_id = ? ORDER BY created_at ASC, rowid ASC').bind(projectId).all(),
-      ]);
+      if (!(await getProjectForUser(env, match[1], user))) return json({ error: 'Project not found.' }, 404);
       const body = await readJson(request);
-      const checkpointId = id();
-      const timestamp = now();
-      const savedFiles = [];
-      let checkpointStored = false;
-      try {
-        for (const file of files.results || []) {
-          const object = await getStoredFile(env, file.r2_key);
-          if (!object) throw new Error(`Could not save checkpoint because ${file.name} is missing from file storage.`);
-          const snapshotKey = `checkpoints/${projectId}/${checkpointId}/${file.id}`;
-          await putStoredFile(env, snapshotKey, object.body, file.content_type || 'application/octet-stream');
-          savedFiles.push({
-            id: file.id, name: file.name, content_type: file.content_type, size: file.size,
-            r2_key: file.r2_key, created_at: file.created_at, updated_at: file.updated_at, snapshotKey,
-          });
-        }
-        const state = { version: 2, memory: memory || {}, files: savedFiles };
-        const label = String(body.label || 'Manual checkpoint').slice(0, 100);
-        await env.DB.prepare('INSERT INTO checkpoints (id, project_id, label, state_json, created_at) VALUES (?, ?, ?, ?, ?)')
-          .bind(checkpointId, projectId, label, JSON.stringify(state), timestamp).run();
-        checkpointStored = true;
-        await pruneProjectCheckpoints(env, projectId);
-        return json({ checkpoint: { id: checkpointId, label, created_at: timestamp }, filesIncluded: savedFiles.length }, 201);
-      } catch (error) {
-        if (!checkpointStored) {
-          for (const file of savedFiles) await deleteStoredFile(env, file.snapshotKey);
-        }
-        throw error;
-      }
+      const created = await createProjectCheckpoint(env, match[1], user.id, body.label || 'Manual checkpoint');
+      return json(created, 201);
     }
+
     match = path.match(/^\/api\/projects\/([^/]+)\/checkpoints\/([^/]+)\/restore$/);
     if (match && method === 'POST') {
       requireDb(env);
       const [, projectId, checkpointId] = match;
-      if (!(await getProject(env, projectId))) return json({ error: 'Project not found.' }, 404);
+      if (!(await getProjectForUser(env, projectId, user))) return json({ error: 'Project not found.' }, 404);
       const checkpoint = await env.DB.prepare('SELECT * FROM checkpoints WHERE id = ? AND project_id = ?').bind(checkpointId, projectId).first();
       if (!checkpoint) return json({ error: 'Checkpoint not found.' }, 404);
+
+      // Auto-save a safety checkpoint before restoring so newer files are never permanently lost.
+      await createProjectCheckpoint(env, projectId, user.id, `Auto-backup before restoring "${checkpoint.label}"`);
+
       let snapshot = {};
       try { snapshot = JSON.parse(checkpoint.state_json || '{}'); } catch { snapshot = {}; }
       const hasFileSnapshots = snapshot.version >= 2 && Array.isArray(snapshot.files);
       if (hasFileSnapshots) {
         const savedFiles = snapshot.files;
-        const snapshotObjects = [];
+        const verifiedFiles = [];
         for (const savedFile of savedFiles) {
-          if (!savedFile.snapshotKey || !savedFile.id || !savedFile.r2_key) {
-            return json({ error: 'This checkpoint has incomplete file data and cannot be restored.' }, 409);
-          }
-          const object = await getStoredFile(env, savedFile.snapshotKey);
+          const refKey = savedFile.snapshotKey || savedFile.r2_key;
+          if (!refKey || !savedFile.id) return json({ error: 'This checkpoint has incomplete file data and cannot be restored.' }, 409);
+          const object = await getStoredFile(env, refKey);
           if (!object) return json({ error: `A saved copy of ${savedFile.name || 'a project file'} is missing. No files were changed.` }, 409);
-          snapshotObjects.push({ savedFile, object });
+          verifiedFiles.push({ savedFile, refKey });
         }
+
         const currentFiles = await env.DB.prepare('SELECT * FROM files WHERE project_id = ?').bind(projectId).all();
-        const savedIds = new Set(savedFiles.map(file => file.id));
+        const savedIds = new Set(savedFiles.map(f => f.id));
         for (const currentFile of currentFiles.results || []) {
           if (savedIds.has(currentFile.id)) continue;
-          const versions = await env.DB.prepare('SELECT r2_key FROM file_versions WHERE file_id = ?').bind(currentFile.id).all();
-          for (const version of versions.results || []) await deleteStoredFile(env, version.r2_key);
-          await deleteStoredFile(env, currentFile.r2_key);
           await env.DB.prepare('DELETE FROM files WHERE id = ?').bind(currentFile.id).run();
+          await deleteKvIfUnused(env, currentFile.r2_key, projectId);
         }
-        const currentById = new Map((currentFiles.results || []).map(file => [file.id, file]));
-        for (const { savedFile, object } of snapshotObjects) {
+
+        const currentById = new Map((currentFiles.results || []).map(f => [f.id, f]));
+        for (const { savedFile, refKey } of verifiedFiles) {
           const currentFile = currentById.get(savedFile.id);
-          const targetKey = newFileKey(projectId, savedFile.id, 'checkpoint-restore');
           if (currentFile) {
-            await env.DB.prepare('INSERT INTO file_versions (id, file_id, r2_key, created_at) VALUES (?, ?, ?, ?)')
-              .bind(id(), currentFile.id, currentFile.r2_key, now()).run();
-            await putStoredFile(env, targetKey, object.body, savedFile.content_type || 'application/octet-stream');
-            await env.DB.prepare('UPDATE files SET name = ?, content_type = ?, size = ?, r2_key = ?, updated_at = ? WHERE id = ?')
-              .bind(savedFile.name, savedFile.content_type, savedFile.size, targetKey, now(), savedFile.id).run();
-            await pruneFileVersions(env, savedFile.id);
+            if (currentFile.r2_key !== refKey) {
+              await env.DB.prepare('INSERT INTO file_versions (id, file_id, r2_key, created_at) VALUES (?, ?, ?, ?)')
+                .bind(id(), currentFile.id, currentFile.r2_key, now()).run();
+              await env.DB.prepare('UPDATE files SET name = ?, content_type = ?, size = ?, r2_key = ?, updated_at = ? WHERE id = ?')
+                .bind(savedFile.name, savedFile.content_type, savedFile.size, refKey, now(), savedFile.id).run();
+              await pruneFileVersions(env, savedFile.id, projectId);
+            } else {
+              await env.DB.prepare('UPDATE files SET name = ?, content_type = ?, size = ?, updated_at = ? WHERE id = ?')
+                .bind(savedFile.name, savedFile.content_type, savedFile.size, now(), savedFile.id).run();
+            }
           } else {
-            await putStoredFile(env, targetKey, object.body, savedFile.content_type || 'application/octet-stream');
-            await env.DB.prepare('INSERT INTO files (id, project_id, name, content_type, size, r2_key, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-              .bind(savedFile.id, projectId, savedFile.name, savedFile.content_type, savedFile.size, targetKey, savedFile.created_at || now(), now()).run();
+            if (await hasMultiUserSchema(env)) {
+              await env.DB.prepare('INSERT INTO files (id, project_id, user_id, name, content_type, size, r2_key, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+                .bind(savedFile.id, projectId, user.id, savedFile.name, savedFile.content_type, savedFile.size, refKey, savedFile.created_at || now(), now()).run();
+            } else {
+              await env.DB.prepare('INSERT INTO files (id, project_id, name, content_type, size, r2_key, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+                .bind(savedFile.id, projectId, savedFile.name, savedFile.content_type, savedFile.size, refKey, savedFile.created_at || now(), now()).run();
+            }
           }
         }
       }
+
       const memory = snapshot.memory || {};
       await env.DB.prepare(`INSERT INTO project_memory (project_id, summary, current_task, completed_json, decisions_json, next_steps_json, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -1915,33 +2305,38 @@ async function routeApi(request, env, ctx = null) {
         .bind(projectId, String(memory.summary || ''), String(memory.current_task || ''), String(memory.completed_json || '[]'), String(memory.decisions_json || '[]'), String(memory.next_steps_json || '[]'), now()).run();
       return json({ ok: true, filesRestored: hasFileSnapshots, restoredFiles: hasFileSnapshots ? snapshot.files.length : 0 });
     }
+
     match = path.match(/^\/api\/projects\/([^/]+)\/checkpoints\/([^/]+)$/);
     if (match && method === 'DELETE') {
       requireDb(env);
       const [, projectId, checkpointId] = match;
+      if (!(await getProjectForUser(env, projectId, user))) return json({ error: 'Project not found.' }, 404);
       const checkpoint = await env.DB.prepare('SELECT * FROM checkpoints WHERE id = ? AND project_id = ?').bind(checkpointId, projectId).first();
       if (checkpoint) {
-        await deleteCheckpointFiles(env, checkpoint);
         await env.DB.prepare('DELETE FROM checkpoints WHERE id = ? AND project_id = ?').bind(checkpointId, projectId).run();
+        await deleteCheckpointFiles(env, checkpoint);
       }
       return json({ ok: true });
     }
+
+    // ---- Handoff ----
     match = path.match(/^\/api\/projects\/([^/]+)\/handoff$/);
     if (match && method === 'GET') {
       requireDb(env);
       const [project, memory, conversations] = await Promise.all([
-        getProject(env, match[1]),
+        getProjectForUser(env, match[1], user),
         env.DB.prepare('SELECT * FROM project_memory WHERE project_id = ?').bind(match[1]).first(),
         env.DB.prepare('SELECT id, title, updated_at FROM conversations WHERE project_id = ? ORDER BY updated_at DESC, rowid DESC LIMIT 1').bind(match[1]).first(),
       ]);
       if (!project) return json({ error: 'Project not found.' }, 404);
-      let recent = []; 
+      let recent = [];
       if (conversations) {
         const rows = await env.DB.prepare('SELECT role, content FROM messages WHERE conversation_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 8').bind(conversations.id).all();
         recent = (rows.results || []).reverse();
       }
       return json({ project, memory, conversation: conversations, recentMessages: recent });
     }
+
     return json({ error: 'API route not found.' }, 404);
   } catch (error) {
     console.error('API error:', error?.message || error);

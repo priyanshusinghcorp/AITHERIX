@@ -15,9 +15,17 @@ let content;
 try {
   content = await readFile(sourceFile, 'utf8');
 } catch {
-  console.error('Missing .env.production. Copy .env.production.example, fill in APP_PASSWORD and SESSION_SECRET, then run npm run deploy.');
+  console.error('Missing .env.production. Copy .env.production.example, fill in your secrets, then run npm run deploy.');
   process.exit(1);
 }
+
+// Never upload Cloudflare CLI deployment credentials into the Worker's runtime environment.
+const EXCLUDED_RUNTIME_KEYS = new Set([
+  'CLOUDFLARE_API_TOKEN',
+  'CLOUDFLARE_ACCOUNT_ID',
+  'CLOUDFLARE_EMAIL',
+  'CLOUDFLARE_API_KEY',
+]);
 
 const values = new Map();
 for (const rawLine of content.split(/\r?\n/)) {
@@ -26,12 +34,13 @@ for (const rawLine of content.split(/\r?\n/)) {
   const separator = line.indexOf('=');
   if (separator < 1) continue;
   const key = line.slice(0, separator).trim();
+  if (EXCLUDED_RUNTIME_KEYS.has(key)) continue;
   let value = line.slice(separator + 1).trim();
   if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) value = value.slice(1, -1);
   if (value) values.set(key, value);
 }
 
-for (const required of ['APP_PASSWORD', 'SESSION_SECRET']) {
+for (const required of ['SESSION_SECRET']) {
   if (!values.get(required)) {
     console.error(`The ${required} value must not be blank. Deployment stopped to avoid publishing an unprotected workspace.`);
     process.exit(1);
