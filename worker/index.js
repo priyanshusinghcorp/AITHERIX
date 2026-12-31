@@ -3,6 +3,7 @@ import {
   PROVIDER_LABELS, now, id, json, textResponse, readJson,
   safeName, contentDisposition, withSecurityHeaders, isSameOrigin, isSafeCustomBaseUrl,
   isTextLike, isRasterImageAttachment, normalizeImageDataUrl, decodeBase64ToBytes,
+  getCookie, getClientIp, normalizeEmail, isValidEmail,
 } from './utils.js';
 import { encryptApiKey, decryptApiKey } from './crypto.js';
 import {
@@ -19,6 +20,8 @@ const MAX_FILE_VERSIONS = 20;
 const MAX_PROJECT_CHECKPOINTS = 20;
 const KV_MAX_FILE_BYTES = 24 * 1024 * 1024;
 const DEFAULT_DAILY_SERVER_CHAT_LIMIT = 15;
+const GUEST_MSG_COOKIE = 'aitherix_guest_msgs';
+const GUEST_MAX_MESSAGES = 3;
 const dbHasFallbackColumn = new WeakMap();
 
 class ProviderError extends Error {
@@ -1428,6 +1431,150 @@ async function testProvider(request, env, user) {
   }
 }
 
+function parseGuestCount(request) {
+  const raw = getCookie(request, GUEST_MSG_COOKIE);
+  const n = Number.parseInt(String(raw || '0'), 10);
+  return Number.isFinite(n) && n >= 0 ? n : 0;
+}
+
+function setGuestCountCookie(request, count) {
+  const secure = new URL(request.url).protocol === 'https:' ? '; Secure' : '';
+  return `${GUEST_MSG_COOKIE}=${count}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${60 * 60 * 24 * 30}${secure}`;
+}
+
+async function handleGuestChatRequest(request, env, { stream = false } = {}) {
+  const body = await readJson(request);
+  const userText = String(body.text || '').trim();
+  if (!userText) return json({ error: 'Message is required.' }, 400);
+
+  const cookieCount = parseGuestCount(request);
+  if (cookieCount >= GUEST_MAX_MESSAGES) {
+    return json({
+      error: 'Please log in or sign up to continue chatting.',
+      requireAuth: true,
+      guestCount: cookieCount,
+    }, 401);
+  }
+
+  // Soft IP-based abuse guard (generous enough for shared Wi-Fi/NAT while blocking spam).
+  if (env.DB) {
+    try {
+      const ipRate = await checkRateLimit(env, `guest_ip:${getClientIp(request)}`, 30, 60 * 60 * 1000);
+      if (ipRate.blocked) {
+        return json({ error: 'Please log in or sign up to continue chatting.', requireAuth: true, guestCount: GUEST_MAX_MESSAGES }, 429);
+      }
+      await recordRateHit(env, ipRate.keyHash, 30, 60 * 60 * 1000);
+    } catch { /* ignore if rate-limit table missing */ }
+  }
+
+  const provider = VALID_PROVIDERS.has(body.provider) ? body.provider : 'groq';
+  const selectedModel = body.model || getDefaultChatModel(provider, {}, []);
+  const effort = VALID_EFFORTS.has(body.effort) ? body.effort : 'auto';
+  const byokKeys = normalizeByokKeys(body.byokKeys || readByokFromHeader(request));
+  const rawHistory = Array.isArray(body.history) ? body.history : [];
+  const history = rawHistory
+    .filter(m => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
+    .slice(-10)
+    .map(m => ({ role: m.role, content: m.content.slice(0, 6000) }));
+  history.push({ role: 'user', content: userText.slice(0, 8000) });
+
+  const candidates = buildChatCandidates(env, provider, selectedModel, {
+    autoFallback: body.autoFallback !== false,
+    byokKeys,
+    vaultEntries: [],
+    allowServerKeys: env.PUBLIC_SERVER_KEYS !== 'false',
+    zeroCostMode: true,
+    requireVision: false,
+  });
+
+  if (!candidates.length) {
+    return json({ error: 'No AI provider is currently available. Please log in to use your own API key.' }, 503);
+  }
+
+  const systemPrompt = 'You are AITHERIX, a helpful, concise, and capable AI assistant.';
+  const nextCount = cookieCount + 1;
+  const guestCookie = setGuestCountCookie(request, nextCount);
+
+  if (!stream) {
+    let lastError = null;
+    for (const candidate of candidates) {
+      try {
+        const out = await executeProviderCall(env, candidate, effort, systemPrompt, history, [], { stream: false });
+        return json({
+          reply: out.reply,
+          provider: candidate.provider,
+          providerName: providerLabelFor(candidate.provider, byokKeys, []),
+          model: candidate.model,
+          guestCount: nextCount,
+        }, 200, { 'set-cookie': guestCookie });
+      } catch (err) {
+        lastError = err;
+      }
+    }
+    return json({ error: summarizeProviderError(lastError || new Error('All providers failed.')) }, 502);
+  }
+
+  // Streaming SSE response for guest chat.
+  const encoder = new TextEncoder();
+  const sseStream = new ReadableStream({
+    async start(controller) {
+      const send = (event, data) => {
+        try { controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)); } catch { /* closed */ }
+      };
+      let succeeded = false;
+      let lastError = null;
+      for (const candidate of candidates) {
+        try {
+          send('meta', {
+            provider: candidate.provider,
+            providerName: providerLabelFor(candidate.provider, byokKeys, []),
+            model: candidate.model,
+            guestCount: nextCount,
+          });
+          let streamedReply = '';
+          const out = await executeProviderCall(env, candidate, effort, systemPrompt, history, [], {
+            stream: true,
+            signal: request.signal,
+            onDelta: delta => {
+              if (!delta) return;
+              streamedReply += delta;
+              send('token', { delta });
+            },
+          });
+          const finalReply = out.reply || streamedReply;
+          send('done', {
+            reply: finalReply,
+            provider: candidate.provider,
+            providerName: providerLabelFor(candidate.provider, byokKeys, []),
+            model: candidate.model,
+            guestCount: nextCount,
+          });
+          succeeded = true;
+          break;
+        } catch (err) {
+          lastError = err;
+        }
+      }
+      if (!succeeded) {
+        send('error', { error: summarizeProviderError(lastError || new Error('No AI provider could answer right now.')) });
+      }
+      try { controller.close(); } catch { /* closed */ }
+    },
+  });
+
+  return new Response(sseStream, {
+    status: 200,
+    headers: {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-cache, no-transform',
+      'x-accel-buffering': 'no',
+      'x-guest-count': String(nextCount),
+      'set-cookie': guestCookie,
+      ...SECURITY_HEADERS,
+    },
+  });
+}
+
 // API router.
 async function routeApi(request, env, ctx = null) {
   const url = new URL(request.url);
@@ -1460,6 +1607,21 @@ async function routeApi(request, env, ctx = null) {
     if (path.startsWith('/api/auth/')) {
       const authRes = await handleAuthRoute(request, env, ctx, session);
       if (authRes) return authRes;
+    }
+
+    // Public read-only models list for guest mode (free models only, no vault).
+    if (path === '/api/models' && method === 'GET' && (!session?.authenticated || !session.user)) {
+      const provider = url.searchParams.get('provider') || 'groq';
+      if (!VALID_PROVIDERS.has(provider)) return json({ error: 'Unknown provider.' }, 400);
+      return json({ models: await getModelsForUser(provider, env, null, { byokKeys: headerByok, vaultEntries: [], includePaid: false }) });
+    }
+
+    // Public guest chat (limited to 3 free messages before requiring login/signup).
+    if (path === '/api/guest/chat/stream' && method === 'POST') {
+      return await handleGuestChatRequest(request, env, { stream: true });
+    }
+    if (path === '/api/guest/chat' && method === 'POST') {
+      return await handleGuestChatRequest(request, env, { stream: false });
     }
 
     if (!session?.authenticated || !session.user) {
@@ -1690,10 +1852,37 @@ async function routeApi(request, env, ctx = null) {
     if (path === '/api/user/profile' && method === 'PATCH') {
       requireDb(env);
       const body = await readJson(request);
-      const name = String(body.name || '').trim().slice(0, 80);
-      if (!name) return json({ error: 'Display name is required.' }, 400);
-      await env.DB.prepare('UPDATE users SET name = ?, updated_at = ? WHERE id = ?').bind(name, now(), user.id).run();
-      return json({ ok: true, user: sanitizeUser({ ...user, name }) });
+      const nextName = body.name !== undefined ? String(body.name || '').trim().slice(0, 80) : (user.name || '');
+      if (!nextName) return json({ error: 'Display name is required.' }, 400);
+
+      let nextEmail = user.email;
+      if (body.email !== undefined) {
+        const candidateEmail = normalizeEmail(body.email);
+        if (!isValidEmail(candidateEmail)) return json({ error: 'Enter a valid email address.' }, 400);
+        if (candidateEmail !== normalizeEmail(user.email)) {
+          const existing = await env.DB.prepare('SELECT id FROM users WHERE email = ? AND id != ?').bind(candidateEmail, user.id).first();
+          if (existing) return json({ error: 'That email address is already in use.' }, 409);
+          nextEmail = candidateEmail;
+        }
+      }
+
+      let nextAvatar = user.avatar_url || '';
+      if (body.avatarUrl !== undefined) {
+        const rawAvatar = String(body.avatarUrl || '').trim();
+        if (!rawAvatar) {
+          nextAvatar = '';
+        } else if (/^https:\/\//i.test(rawAvatar) && rawAvatar.length <= 500) {
+          nextAvatar = rawAvatar;
+        } else if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(rawAvatar) && rawAvatar.length <= 250000) {
+          nextAvatar = rawAvatar;
+        } else {
+          return json({ error: 'Avatar must be an https:// URL or a small image (under ~180 KB).' }, 400);
+        }
+      }
+
+      await env.DB.prepare('UPDATE users SET name = ?, email = ?, avatar_url = ?, updated_at = ? WHERE id = ?')
+        .bind(nextName, nextEmail, nextAvatar, now(), user.id).run();
+      return json({ ok: true, user: sanitizeUser({ ...user, name: nextName, email: nextEmail, avatar_url: nextAvatar }) });
     }
 
     if (path === '/api/usage' && method === 'GET') {

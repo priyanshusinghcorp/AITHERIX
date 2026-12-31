@@ -31,6 +31,44 @@ const ICONS = {
 
 const BYOK_STORAGE_KEY = 'aitherix-byok-keys';
 const TTS_STORAGE_KEY = 'aitherix-tts-prefs';
+const GUEST_COUNT_KEY = 'aitherix-guest-count';
+const GUEST_MAX_MESSAGES = 3;
+const GENERAL_PROJECT_DESC = '__general__';
+
+function getGuestCount() {
+  const n = Number.parseInt(localStorage.getItem(GUEST_COUNT_KEY) || '0', 10);
+  return Number.isFinite(n) && n >= 0 ? n : 0;
+}
+
+function setGuestCount(n) {
+  try { localStorage.setItem(GUEST_COUNT_KEY, String(Math.max(0, Number(n) || 0))); } catch { /* ignore */ }
+}
+
+function isHiddenProject(project) {
+  if (!project) return false;
+  return project.description === GENERAL_PROJECT_DESC
+    || (project.name === 'My first project' && project.description === 'Your personal workspace project.');
+}
+
+function visibleProjects() {
+  return state.projects.filter(p => !isHiddenProject(p));
+}
+
+async function ensureActiveProject() {
+  if (state.activeProject) return state.activeProject;
+  const existing = state.projects.find(isHiddenProject) || state.projects[0];
+  if (existing) {
+    state.activeProject = existing;
+    return existing;
+  }
+  const created = await api('/api/projects', {
+    method: 'POST',
+    body: JSON.stringify({ name: 'General', description: GENERAL_PROJECT_DESC }),
+  });
+  state.projects.push(created.project);
+  state.activeProject = created.project;
+  return created.project;
+}
 
 function loadTtsPrefs() {
   try {
@@ -630,41 +668,8 @@ function messageHtml(message, index, total, previousAssistant = null, isNew = fa
 }
 
 function renderWelcome() {
-  const modelObj = state.models.find(m => m.id === state.selectedModel);
-  const activeLabel = modelObj?.name || (state.selectedModel ? state.selectedModel : providerName(state.selectedProvider));
-  const stops = ['Groq', 'Gemini', 'OpenRouter', 'Workers AI'];
-  const activeProviderName = providerName(state.selectedProvider);
-  const chainHtml = stops.map((name, i) => {
-    const isActive = name === activeProviderName || (i === 0 && !stops.includes(activeProviderName));
-    const sep = i < stops.length - 1 ? '<span class="chain-sep" aria-hidden="true"></span>' : '';
-    return `<li><span class="${isActive ? 'chain-active' : ''}">${name}</span>${sep}</li>`;
-  }).join('');
-
-  return `<div class="welcome">
-    <div class="welcome-header-row">
-      <div class="welcome-orb" aria-hidden="true">${ICONS.brain}</div>
-      <ol class="model-chain" aria-label="Models that can share one conversation">${chainHtml}</ol>
-    </div>
-    <h1>One conversation. Every model.</h1>
-    <p>Start with <span class="welcome-model-name">${escapeHtml(activeLabel)}</span>. If it hits a rate limit, AITHERIX hands the full conversation to the next available model and keeps your Project Brain in sync.</p>
-    <div class="suggestion-grid">
-      <button type="button" class="suggestion" data-suggestion="Help me plan a new software project. Ask only for the essential details, then create a practical step-by-step roadmap.">
-        <span class="suggestion-icon">${ICONS.roadmap}</span>
-        <span><strong>Plan a project</strong><small>Turn an idea into a clear build roadmap</small></span>
-      </button>
-      <button type="button" class="suggestion" data-suggestion="Review my code and help me find bugs, security issues and improvements. Ask me to attach the relevant files if needed.">
-        <span class="suggestion-icon">${ICONS.code}</span>
-        <span><strong>Review some code</strong><small>Find bugs, risks and cleaner patterns</small></span>
-      </button>
-      <button type="button" class="suggestion" data-suggestion="Explain this topic clearly, give practical examples and check my understanding with a short quiz.">
-        <span class="suggestion-icon">${ICONS.learn}</span>
-        <span><strong>Learn something</strong><small>Understand a concept step by step</small></span>
-      </button>
-      <button type="button" class="suggestion" data-suggestion="Help me research this question. Separate confirmed facts from assumptions and include useful source links where possible.">
-        <span class="suggestion-icon">${ICONS.search}</span>
-        <span><strong>Research a question</strong><small>Compare ideas and weigh trade-offs</small></span>
-      </button>
-    </div>
+  return `<div class="welcome welcome-simple">
+    <h1>What's on your mind today?</h1>
   </div>`;
 }
 
@@ -750,7 +755,8 @@ function finalizeStreamingRow(assistantMessage) {
 
 // Sidebar and navigation
 function renderProjects() {
-  $('#project-list').innerHTML = state.projects.map(project => {
+  const shown = visibleProjects();
+  $('#project-list').innerHTML = shown.map(project => {
     const isActive = project.id === state.activeProject?.id;
     return `<div class="project-row-wrap ${isActive ? 'active' : ''}">
       <button type="button" class="project-row ${isActive ? 'active' : ''}" data-project="${escapeHtml(project.id)}">
@@ -761,8 +767,18 @@ function renderProjects() {
         <button type="button" class="mini-icon-button" data-edit-project="${escapeHtml(project.id)}" title="Edit project" aria-label="Edit ${escapeHtml(project.name)}">${ICONS.edit}</button>
       </div>
     </div>`;
-  }).join('') || '<div class="empty-note">No projects yet.</div>';
-  $('#active-project-name').textContent = state.activeProject?.name || 'Choose a project';
+  }).join('') || '<div class="empty-note">No projects</div>';
+
+  const activeShown = state.activeProject && !isHiddenProject(state.activeProject) ? state.activeProject : null;
+  const slashEl = $('#crumb-slash');
+  const nameEl = $('#active-project-name');
+  if (activeShown) {
+    slashEl?.classList.remove('hidden');
+    if (nameEl) { nameEl.textContent = activeShown.name; nameEl.classList.remove('hidden'); }
+  } else {
+    slashEl?.classList.add('hidden');
+    if (nameEl) { nameEl.textContent = ''; nameEl.classList.add('hidden'); }
+  }
 }
 
 function renderChats() {
@@ -1228,18 +1244,22 @@ async function refreshHealth() {
 async function loadProjects() {
   const data = await api('/api/projects');
   state.projects = data.projects || [];
-  if (!state.projects.length) {
-    const created = await api('/api/projects', {
-      method: 'POST',
-      body: JSON.stringify({ name: 'My first project', description: 'Your personal workspace project.' }),
-    });
-    state.projects = [created.project];
-  }
   if (!state.activeProject || !state.projects.some(p => p.id === state.activeProject.id)) {
-    state.activeProject = state.projects[0];
+    state.activeProject = state.projects.find(p => !isHiddenProject(p)) || state.projects.find(isHiddenProject) || null;
   }
   renderProjects();
-  await loadProjectData();
+  if (state.activeProject) {
+    await loadProjectData();
+  } else {
+    state.conversations = [];
+    state.activeConversation = null;
+    state.messages = [];
+    state.files = [];
+    renderChats();
+    renderFileList();
+    updateFileCount();
+    renderMessages();
+  }
 }
 
 async function loadProjectData() {
@@ -1279,11 +1299,21 @@ function normalizeMemory(memory) {
 
 async function createConversation() {
   stopReadAloud();
-  const data = await api(`/api/projects/${state.activeProject.id}/conversations`, { method: 'POST', body: '{}' });
+  if (!state.authenticated && state.authRequired) {
+    state.activeConversation = null;
+    state.messages = [];
+    state.autoScroll = true;
+    renderChats();
+    renderMessages();
+    return;
+  }
+  const project = await ensureActiveProject();
+  const data = await api(`/api/projects/${project.id}/conversations`, { method: 'POST', body: '{}' });
   state.activeConversation = data.conversation;
   state.conversations.unshift(data.conversation);
   state.messages = [];
   state.autoScroll = true;
+  renderProjects();
   renderChats();
   renderMessages();
 }
@@ -1344,8 +1374,167 @@ function restoreComposerText(text) {
   }
 }
 
+async function sendGuestMessage(text, { fromComposer = false } = {}) {
+  if (state.sending || !text.trim()) return;
+  if (getGuestCount() >= GUEST_MAX_MESSAGES) {
+    showLoginScreen('Log in or sign up to continue chatting.');
+    return;
+  }
+  const byokPayload = getByokPayload();
+  if (fromComposer) {
+    const input = $('#prompt-input');
+    if (input) {
+      input.value = '';
+      input.style.height = 'auto';
+    }
+  }
+  state.sending = true;
+  state.autoScroll = true;
+  state.abortController = new AbortController();
+  setSaveStatus('working', 'Generating…');
+  const sendBtn = $('#send-button');
+  sendBtn.classList.add('stop-mode');
+  sendBtn.type = 'button';
+  sendBtn.title = 'Stop generating';
+  sendBtn.setAttribute('aria-label', 'Stop generating');
+  sendBtn.innerHTML = ICONS.stop;
+
+  const history = state.messages
+    .filter(m => (m.role === 'user' || m.role === 'assistant') && m.content)
+    .slice(-10)
+    .map(m => ({ role: m.role, content: m.content }));
+
+  const pendingId = 'guest-' + Date.now();
+  const userMessage = { id: pendingId, role: 'user', content: text, attachments_json: '[]' };
+  state.messages.push(userMessage);
+  appendSingleMessageRow(userMessage, true);
+
+  const assistantId = `${pendingId}-assistant`;
+  const assistantMessage = {
+    id: assistantId,
+    role: 'assistant',
+    content: '',
+    provider: state.selectedProvider,
+    model: state.selectedModel,
+    streaming: true,
+    attachments_json: '[]',
+  };
+  state.messages.push(assistantMessage);
+  appendSingleMessageRow(assistantMessage, true);
+  scrollToBottom(true);
+
+  const updateGuestStreamBubble = () => {
+    const bubble = $(`[data-message-id="${assistantId}"] .message-bubble`);
+    if (bubble) bubble.innerHTML = renderMarkdown(assistantMessage.content || '');
+  };
+
+  try {
+    const reqHeaders = { 'content-type': 'application/json', 'accept': 'text/event-stream' };
+    if (Object.keys(byokPayload).length) reqHeaders['x-aitherix-byok'] = JSON.stringify(byokPayload);
+    const response = await fetch('/api/guest/chat/stream', {
+      method: 'POST',
+      credentials: 'same-origin',
+      signal: state.abortController.signal,
+      headers: reqHeaders,
+      body: JSON.stringify({
+        text,
+        history,
+        provider: state.selectedProvider,
+        model: state.selectedModel,
+        effort: state.effort,
+        autoFallback: state.autoFallback,
+        byokKeys: byokPayload,
+      }),
+    });
+
+    if (response.status === 401) {
+      const errData = await response.json().catch(() => ({}));
+      state.messages = state.messages.filter(m => m.id !== pendingId && m.id !== assistantId);
+      renderMessages();
+      if (errData.requireAuth) {
+        setGuestCount(GUEST_MAX_MESSAGES);
+        showLoginScreen(errData.error || 'Log in or sign up to continue chatting.');
+        return;
+      }
+      throw new Error(errData.error || 'Please log in to continue.');
+    }
+    if (!response.ok) {
+      const errData = await response.json().catch(() => ({}));
+      throw new Error(errData.error || `Request failed (${response.status})`);
+    }
+    const headerCount = Number.parseInt(response.headers.get('x-guest-count') || '', 10);
+    if (Number.isFinite(headerCount)) setGuestCount(headerCount);
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let currentEvent = '';
+    let fullText = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+      for (const rawLine of lines) {
+        const line = rawLine.trimEnd();
+        if (line.startsWith('event:')) {
+          currentEvent = line.slice(6).trim();
+        } else if (line.startsWith('data:')) {
+          let payload;
+          try { payload = JSON.parse(line.slice(5).trim()); } catch { continue; }
+          if (currentEvent === 'meta') {
+            if (payload.provider) assistantMessage.provider = payload.provider;
+            if (payload.model) assistantMessage.model = payload.model;
+            if (Number.isFinite(payload.guestCount)) setGuestCount(payload.guestCount);
+          } else if (currentEvent === 'token') {
+            fullText += payload.delta || '';
+            assistantMessage.content = fullText;
+            updateGuestStreamBubble();
+            if (state.autoScroll) scrollToBottom();
+          } else if (currentEvent === 'done') {
+            if (payload.reply) fullText = payload.reply;
+            assistantMessage.content = fullText;
+            assistantMessage.streaming = false;
+            if (Number.isFinite(payload.guestCount)) setGuestCount(payload.guestCount);
+            updateGuestStreamBubble();
+          } else if (currentEvent === 'error') {
+            throw new Error(payload.error || 'Could not generate a response.');
+          }
+        }
+      }
+    }
+    assistantMessage.streaming = false;
+    assistantMessage.content = fullText;
+    renderMessages();
+    scrollToBottom();
+  } catch (err) {
+    if (err.name !== 'AbortError') {
+      toast(err.message || 'Could not send message.', 'error');
+      state.messages = state.messages.filter(m => m.id !== assistantId);
+      renderMessages();
+    }
+  } finally {
+    state.sending = false;
+    state.abortController = null;
+    sendBtn.classList.remove('stop-mode');
+    sendBtn.type = 'submit';
+    sendBtn.title = 'Send message';
+    sendBtn.setAttribute('aria-label', 'Send message');
+    sendBtn.innerHTML = ICONS.send;
+    setSaveStatus('saved', 'Saved');
+  }
+}
+
 async function sendMessage(text, { fromComposer = false, forceImage = false, skipUserPersistUi = false } = {}) {
-  if (state.sending || !text.trim() || !state.activeProject) return;
+  if (state.sending || !text.trim()) return;
+  if (!state.authenticated && state.authRequired) {
+    await sendGuestMessage(text, { fromComposer });
+    return;
+  }
+  if (!state.activeProject) {
+    try { await ensureActiveProject(); renderProjects(); } catch (err) { toast(err.message, 'error'); return; }
+  }
   const useImage = Boolean(forceImage);
   const byokPayload = getByokPayload();
   const hasAnyProvider = state.providers.some(p => p.configured) || Object.keys(byokPayload).length > 0;
@@ -2630,8 +2819,8 @@ async function showSettings(initialTab = 'keys') {
 
   showModal('AITHERIX settings', 'Paste your own API keys, test connections, and customize preferences.', content, 'Done', async close => close(), {
     hideCancel: true,
-    leftAction: state.authRequired ? {
-      label: 'Sign out',
+    leftAction: state.authRequired && state.authenticated ? {
+      label: 'Log out',
       onClick: async close => { close(); await logout(); },
     } : null,
   });
@@ -2993,26 +3182,143 @@ function applyTheme(theme) {
   if (meta) meta.setAttribute('content', value === 'light' ? '#ffffff' : '#000000');
 }
 
+function renderAvatarInto(el, avatarUrl, fallbackLetter) {
+  if (!el) return;
+  if (avatarUrl && (/^https:\/\//i.test(avatarUrl) || /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(avatarUrl))) {
+    el.innerHTML = `<img src="${escapeHtml(avatarUrl)}" alt="" style="width:100%;height:100%;border-radius:inherit;object-fit:cover;display:block" />`;
+  } else {
+    el.textContent = (fallbackLetter || 'U').charAt(0).toUpperCase();
+  }
+}
+
 function updateAccountUi() {
   const nameEl = $('#account-name');
   const emailEl = $('#account-email');
   const avatarEl = $('#account-avatar');
+  const mNameEl = $('#account-menu-name');
+  const mEmailEl = $('#account-menu-email');
+  const mAvatarEl = $('#account-menu-avatar');
   if (state.user) {
     const label = state.user.name || state.user.email || 'Account';
     if (nameEl) nameEl.textContent = label;
     if (emailEl) emailEl.textContent = state.user.email || '';
-    if (avatarEl) {
-      if (state.user.avatarUrl && /^https:\/\//i.test(state.user.avatarUrl)) {
-        avatarEl.innerHTML = `<img src="${escapeHtml(state.user.avatarUrl)}" alt="" style="width:100%;height:100%;border-radius:inherit;object-fit:cover" />`;
-      } else {
-        avatarEl.textContent = label.charAt(0).toUpperCase();
-      }
-    }
+    renderAvatarInto(avatarEl, state.user.avatarUrl, label);
+    if (mNameEl) mNameEl.textContent = label;
+    if (mEmailEl) mEmailEl.textContent = state.user.email || '';
+    renderAvatarInto(mAvatarEl, state.user.avatarUrl, label);
+  } else if (state.authRequired && !state.authenticated) {
+    if (nameEl) nameEl.textContent = 'Guest';
+    if (emailEl) emailEl.textContent = 'Log in / Sign up';
+    renderAvatarInto(avatarEl, '', 'G');
+    if (mNameEl) mNameEl.textContent = 'Guest';
+    if (mEmailEl) mEmailEl.textContent = 'Log in / Sign up';
+    renderAvatarInto(mAvatarEl, '', 'G');
   } else {
     if (nameEl) nameEl.textContent = 'Personal workspace';
     if (emailEl) emailEl.textContent = 'Private instance';
-    if (avatarEl) avatarEl.textContent = 'P';
+    renderAvatarInto(avatarEl, '', 'P');
+    if (mNameEl) mNameEl.textContent = 'Personal workspace';
+    if (mEmailEl) mEmailEl.textContent = 'Private instance';
+    renderAvatarInto(mAvatarEl, '', 'P');
   }
+}
+
+function closeAccountMenu() {
+  const menu = $('#account-menu');
+  const btn = $('#account-menu-btn');
+  menu?.classList.add('hidden');
+  btn?.setAttribute('aria-expanded', 'false');
+}
+
+function toggleAccountMenu() {
+  if (state.authRequired && !state.authenticated) {
+    closeMobileSidebar();
+    showLoginScreen();
+    return;
+  }
+  const menu = $('#account-menu');
+  const btn = $('#account-menu-btn');
+  if (!menu) return;
+  const open = menu.classList.toggle('hidden') === false;
+  btn?.setAttribute('aria-expanded', String(open));
+}
+
+function showProfileModal() {
+  const user = state.user || {};
+  let draftAvatar = user.avatarUrl || '';
+  const initialName = user.name || '';
+  const initialEmail = user.email || '';
+
+  const content = `<div class="modal-form">
+    <div class="profile-avatar-row">
+      <div class="avatar profile-avatar-preview" id="profile-avatar-preview"></div>
+      <div class="profile-avatar-actions">
+        <div class="profile-avatar-btns">
+          <label class="subtle-button small" for="profile-avatar-file" style="cursor:pointer">Change image</label>
+          <input id="profile-avatar-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden />
+          <button type="button" class="subtle-button small danger-text" id="profile-avatar-remove">Remove</button>
+        </div>
+        <input id="profile-avatar-url" class="modal-input" type="url" placeholder="Or paste https:// image URL…" value="${escapeHtml(/^https:\/\//i.test(draftAvatar) ? draftAvatar : '')}" />
+      </div>
+    </div>
+    <label for="profile-name-input">Name</label>
+    <input id="profile-name-input" class="modal-input" type="text" maxlength="80" placeholder="Your name" value="${escapeHtml(initialName)}" />
+    <label for="profile-email-input">Email ID</label>
+    <input id="profile-email-input" class="modal-input" type="email" maxlength="160" placeholder="you@example.com" value="${escapeHtml(initialEmail)}" />
+  </div>`;
+
+  showModal('Profile', 'Update your profile picture, name, and email address.', content, 'Update', async close => {
+    const name = $('#profile-name-input')?.value.trim() || '';
+    const email = $('#profile-email-input')?.value.trim() || '';
+    if (!name) { toast('Name is required.', 'error'); return; }
+    if (!email) { toast('Email ID is required.', 'error'); return; }
+    const res = await api('/api/user/profile', {
+      method: 'PATCH',
+      body: JSON.stringify({ name, email, avatarUrl: draftAvatar }),
+    });
+    state.user = res.user || { ...state.user, name, email, avatarUrl: draftAvatar };
+    updateAccountUi();
+    close();
+    toast('Profile updated.');
+  });
+
+  const previewEl = $('#profile-avatar-preview');
+  const urlInput = $('#profile-avatar-url');
+  const fileInput = $('#profile-avatar-file');
+  const removeBtn = $('#profile-avatar-remove');
+  const refreshPreview = () => renderAvatarInto(previewEl, draftAvatar, $('#profile-name-input')?.value || initialName || 'U');
+  refreshPreview();
+
+  fileInput?.addEventListener('change', e => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 180 * 1024) {
+      toast('Please choose an image under 180 KB.', 'error');
+      fileInput.value = '';
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      draftAvatar = String(reader.result || '');
+      if (urlInput) urlInput.value = '';
+      refreshPreview();
+    };
+    reader.readAsDataURL(file);
+  });
+  urlInput?.addEventListener('input', () => {
+    const v = urlInput.value.trim();
+    if (!v || /^https:\/\//i.test(v)) {
+      draftAvatar = v;
+      refreshPreview();
+    }
+  });
+  removeBtn?.addEventListener('click', () => {
+    draftAvatar = '';
+    if (urlInput) urlInput.value = '';
+    if (fileInput) fileInput.value = '';
+    refreshPreview();
+  });
+  $('#profile-name-input')?.addEventListener('input', refreshPreview);
 }
 
 let turnstileScriptPromise = null;
@@ -3135,11 +3441,12 @@ function setAuthMode(mode) {
   }
 }
 
-function showLoginScreen() {
+function showLoginScreen(notice = '') {
   $('#login-screen').classList.remove('hidden');
   $('#app').classList.add('hidden');
   $('#login-password').value = '';
   $('#login-error').textContent = '';
+  const infoEl = $('#login-info');
   const cfg = state.authConfig || {};
   const hasOauth = Boolean(cfg.googleEnabled || cfg.githubEnabled);
   $('#oauth-buttons')?.classList.toggle('hidden', !hasOauth);
@@ -3148,6 +3455,10 @@ function showLoginScreen() {
   $('#oauth-github')?.classList.toggle('hidden', !cfg.githubEnabled);
   $('#auth-tab-otp')?.classList.toggle('hidden', !cfg.emailEnabled);
   setAuthMode(cfg.googleEnabled || cfg.githubEnabled || cfg.emailEnabled || state.authConfig?.authEnabled ? 'login' : 'legacy');
+  if (notice && infoEl) {
+    infoEl.textContent = notice;
+    infoEl.classList.remove('hidden');
+  }
   setTimeout(() => ($('#login-email')?.offsetParent ? $('#login-email') : $('#login-password'))?.focus(), 50);
 }
 
@@ -3171,7 +3482,7 @@ async function logout() {
   updateAccountUi();
   resetEditor();
   showLoginScreen();
-  toast('Signed out.');
+  toast('Logged out.');
 }
 
 async function loadVaultSection(modal) {
@@ -3435,7 +3746,7 @@ async function loadSecuritySection(modal) {
       ${sessRows}
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
         <button type="button" class="subtle-button" id="sec-export-data">Export my data</button>
-        <button type="button" class="subtle-button danger-text" id="sec-logout-all">Sign out all devices</button>
+        <button type="button" class="subtle-button danger-text" id="sec-logout-all">Log out all devices</button>
         <button type="button" class="subtle-button danger-text" id="sec-delete-account">Delete account</button>
       </div>`;
 
@@ -3469,7 +3780,7 @@ async function loadSecuritySection(modal) {
       });
     });
     host.querySelector('#sec-logout-all')?.addEventListener('click', async () => {
-      const ok = await confirmModal('Sign out all devices?', 'Every active session including this one will be revoked.', 'Sign out all', true);
+      const ok = await confirmModal('Log out all devices?', 'Every active session including this one will be revoked.', 'Log out all', true);
       if (!ok) return;
       await api('/api/auth/logout-all', { method: 'POST', body: '{}' });
       closeModal();
@@ -3791,14 +4102,17 @@ async function init() {
     state.authenticated = Boolean(auth.authenticated);
     state.user = auth.user || null;
     updateAccountUi();
-    $('#logout-button')?.classList.toggle('hidden', !auth.authRequired);
     if (auth.authRequired && !auth.authenticated) {
-      showLoginScreen();
       if (resetFlag === '1') {
+        showLoginScreen();
         setAuthMode('reset');
         if (resetEmail && $('#login-email')) $('#login-email').value = resetEmail;
         window.history.replaceState({}, '', window.location.pathname);
+        return;
       }
+      // Let guests chat freely for 3 messages before showing login/signup.
+      $('#app').classList.remove('hidden');
+      await startGuestWorkspace();
       return;
     }
     $('#app').classList.remove('hidden');
@@ -3806,6 +4120,38 @@ async function init() {
   } catch (error) {
     $('#app').classList.remove('hidden');
     $('#messages').innerHTML = `<div class="empty-note">${escapeHtml(error.message)}<br><br>Follow SETUP.md, configure D1 and the FILE_KV namespace, then refresh this page.</div>`;
+  }
+}
+
+async function startGuestWorkspace() {
+  try {
+    await refreshHealth();
+    const prefs = loadModelPrefs();
+    const configured = state.providers.filter(p => p.configured);
+    if (prefs.provider && configured.some(p => p.id === prefs.provider)) {
+      state.selectedProvider = prefs.provider;
+      state.effort = prefs.effort || 'auto';
+    } else if (configured.some(p => p.id === 'groq')) {
+      state.selectedProvider = 'groq';
+    } else {
+      state.selectedProvider = configured[0]?.id || 'groq';
+    }
+    $('#provider-select').value = state.selectedProvider;
+    await loadModels(state.selectedProvider, false, prefs.model || '');
+    state.projects = [];
+    state.activeProject = null;
+    state.conversations = [];
+    state.activeConversation = null;
+    state.messages = [];
+    state.autoFallback = localStorage.getItem('maw-auto-fallback') !== 'false';
+    $('#auto-fallback').checked = state.autoFallback;
+    renderProjects();
+    renderChats();
+    renderMessages();
+  } catch (error) {
+    renderProjects();
+    renderChats();
+    renderMessages();
   }
 }
 
@@ -4041,9 +4387,14 @@ $('#new-chat').addEventListener('click', async () => {
 });
 $('#brand-home')?.addEventListener('click', e => { e.preventDefault(); setView('chat'); });
 $('#add-project').addEventListener('click', showProjectModal);
-$('#settings-button').addEventListener('click', () => showSettings().catch(err => toast(err.message, 'error')));
+$('#account-menu-btn')?.addEventListener('click', e => { e.stopPropagation(); toggleAccountMenu(); });
+$('#account-menu-profile')?.addEventListener('click', () => { closeAccountMenu(); closeMobileSidebar(); showProfileModal(); });
+$('#account-menu-settings')?.addEventListener('click', () => { closeAccountMenu(); closeMobileSidebar(); showSettings().catch(err => toast(err.message, 'error')); });
+$('#account-menu-logout')?.addEventListener('click', () => { closeAccountMenu(); closeMobileSidebar(); logout(); });
 $('#settings-top').addEventListener('click', () => showSettings().catch(err => toast(err.message, 'error')));
-$('#logout-button')?.addEventListener('click', logout);
+document.addEventListener('click', e => {
+  if (!e.target.closest('.account-menu-wrap')) closeAccountMenu();
+});
 $('#handoff-button').addEventListener('click', () => copyHandoff().catch(error => toast(error.message, 'error')));
 $('#export-chat').addEventListener('click', exportConversation);
 
@@ -4099,6 +4450,7 @@ $('#modal-backdrop')?.addEventListener('click', event => {
 // Global keyboard shortcuts
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape') {
+    if (!$('#account-menu')?.classList.contains('hidden')) { closeAccountMenu(); return; }
     if (!$('#image-lightbox')?.classList.contains('hidden')) { $('#image-lightbox').classList.add('hidden'); return; }
     if (!$('#modal-backdrop').classList.contains('hidden')) { modalCloseFn?.(); return; }
     if (!$('#effort-popover')?.classList.contains('hidden')) { closeEffortPopover(); return; }
