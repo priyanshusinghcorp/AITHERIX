@@ -1525,6 +1525,10 @@ async function handleGuestChatRequest(request, env, { stream = false } = {}) {
       let lastError = null;
       for (const candidate of candidates) {
         try {
+          const prepared = await executeProviderCall(env, candidate, effort, systemPrompt, history, [], {
+            stream: true,
+            signal: request.signal,
+          });
           send('meta', {
             provider: candidate.provider,
             providerName: providerLabelFor(candidate.provider, byokKeys, []),
@@ -1532,18 +1536,42 @@ async function handleGuestChatRequest(request, env, { stream = false } = {}) {
             guestCount: nextCount,
           });
           let streamedReply = '';
-          const out = await executeProviderCall(env, candidate, effort, systemPrompt, history, [], {
-            stream: true,
-            signal: request.signal,
-            onDelta: delta => {
-              if (!delta) return;
-              streamedReply += delta;
-              send('token', { delta });
-            },
-          });
-          const finalReply = out.reply || streamedReply;
+          if (prepared.kind === 'single') {
+            streamedReply = String(prepared.reply || '');
+            if (streamedReply) send('token', { delta: streamedReply });
+          } else if (prepared.response?.body) {
+            const reader = prepared.response.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = '';
+            const consumeLine = line => {
+              if (!line.startsWith('data:')) return;
+              const raw = line.slice(5).trim();
+              if (!raw || raw === '[DONE]') return;
+              let payload;
+              try { payload = JSON.parse(raw); } catch { return; }
+              if (payload.error) throw new ProviderError(payload.error.message || 'The provider stream failed.', 502, 'stream_error');
+              const delta = extractStreamDelta(candidate.provider, payload);
+              if (delta) {
+                streamedReply += delta;
+                send('token', { delta });
+              }
+            };
+            while (true) {
+              const { value, done } = await reader.read();
+              if (done) break;
+              buffer += decoder.decode(value, { stream: true });
+              const lines = buffer.split(/\r?\n/);
+              buffer = lines.pop() || '';
+              for (const line of lines) consumeLine(line);
+            }
+            buffer += decoder.decode();
+            if (buffer.trim()) consumeLine(buffer.trim());
+          }
+          if (!streamedReply.trim()) {
+            throw new ProviderError(`${providerLabelFor(candidate.provider, byokKeys, [])} returned an empty response.`, 502, 'empty_response');
+          }
           send('done', {
-            reply: finalReply,
+            reply: streamedReply,
             provider: candidate.provider,
             providerName: providerLabelFor(candidate.provider, byokKeys, []),
             model: candidate.model,

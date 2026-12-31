@@ -1509,39 +1509,47 @@ async function sendGuestMessage(text, { fromComposer = false } = {}) {
     let buffer = '';
     let currentEvent = '';
     let fullText = '';
+    let streamErrored = false;
+    const consumeLine = rawLine => {
+      const line = rawLine.trimEnd();
+      if (line.startsWith('event:')) {
+        currentEvent = line.slice(6).trim();
+      } else if (line.startsWith('data:')) {
+        let payload;
+        try { payload = JSON.parse(line.slice(5).trim()); } catch { return; }
+        if (currentEvent === 'meta') {
+          if (payload.provider) assistantMessage.provider = payload.provider;
+          if (payload.model) assistantMessage.model = payload.model;
+          if (Number.isFinite(payload.guestCount)) setGuestCount(payload.guestCount);
+        } else if (currentEvent === 'token') {
+          fullText += payload.delta || '';
+          assistantMessage.content = fullText;
+          updateGuestStreamBubble();
+          if (state.autoScroll) scrollToBottom();
+        } else if (currentEvent === 'done') {
+          if (payload.reply) fullText = payload.reply;
+          assistantMessage.content = fullText;
+          assistantMessage.streaming = false;
+          if (Number.isFinite(payload.guestCount)) setGuestCount(payload.guestCount);
+          updateGuestStreamBubble();
+        } else if (currentEvent === 'error') {
+          streamErrored = true;
+          throw new Error(payload.error || 'Could not generate a response.');
+        }
+      }
+    };
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
+      const lines = buffer.split(/\r?\n/);
       buffer = lines.pop() || '';
-      for (const rawLine of lines) {
-        const line = rawLine.trimEnd();
-        if (line.startsWith('event:')) {
-          currentEvent = line.slice(6).trim();
-        } else if (line.startsWith('data:')) {
-          let payload;
-          try { payload = JSON.parse(line.slice(5).trim()); } catch { continue; }
-          if (currentEvent === 'meta') {
-            if (payload.provider) assistantMessage.provider = payload.provider;
-            if (payload.model) assistantMessage.model = payload.model;
-            if (Number.isFinite(payload.guestCount)) setGuestCount(payload.guestCount);
-          } else if (currentEvent === 'token') {
-            fullText += payload.delta || '';
-            assistantMessage.content = fullText;
-            updateGuestStreamBubble();
-            if (state.autoScroll) scrollToBottom();
-          } else if (currentEvent === 'done') {
-            if (payload.reply) fullText = payload.reply;
-            assistantMessage.content = fullText;
-            assistantMessage.streaming = false;
-            if (Number.isFinite(payload.guestCount)) setGuestCount(payload.guestCount);
-            updateGuestStreamBubble();
-          } else if (currentEvent === 'error') {
-            throw new Error(payload.error || 'Could not generate a response.');
-          }
-        }
-      }
+      for (const rawLine of lines) consumeLine(rawLine);
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) consumeLine(buffer.trim());
+    if (!fullText.trim() && !streamErrored) {
+      throw new Error('No response was returned. Please try another model.');
     }
     assistantMessage.streaming = false;
     assistantMessage.content = fullText;
