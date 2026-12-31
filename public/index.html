@@ -14,12 +14,14 @@
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <div id="login-screen" class="login-screen hidden">
+  <div id="login-screen" class="login-screen hidden" role="dialog" aria-modal="true" aria-labelledby="auth-heading">
     <div class="login-card">
-      <div class="brand-mark large" aria-hidden="true">A</div>
-      <p class="eyebrow">AITHERIX</p>
-      <h1 id="auth-heading">Welcome back</h1>
-      <p class="muted" id="auth-subheading">Sign in to your multi-model AI workspace.</p>
+      <div class="login-sheet-handle" aria-hidden="true"></div>
+      <button type="button" class="login-close-btn" id="close-login-screen" aria-label="Close login" title="Close">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+      <h1 id="auth-heading">Log in or sign up</h1>
+      <p class="muted" id="auth-subheading">You'll get smarter responses and can upload files, images, and more.</p>
 
       <div id="oauth-buttons" class="oauth-buttons hidden">
         <a id="oauth-google" class="oauth-button hidden" href="/api/auth/oauth/google">
@@ -32,7 +34,7 @@
         </a>
       </div>
 
-      <div id="auth-divider" class="auth-divider hidden"><span>or continue with email</span></div>
+      <div id="auth-divider" class="auth-divider hidden"><span>OR</span></div>
 
       <div class="auth-tabs" role="tablist" aria-label="Authentication mode">
         <button type="button" class="auth-tab active" data-auth-mode="login" role="tab">Sign in</button>

@@ -668,6 +668,45 @@ function messageHtml(message, index, total, previousAssistant = null, isNew = fa
 }
 
 function renderWelcome() {
+  // Guests see the original hero welcome screen; logged-in users see the minimal greeting.
+  if (!state.authenticated && state.authRequired) {
+    const modelObj = state.models.find(m => m.id === state.selectedModel);
+    const activeLabel = modelObj?.name || (state.selectedModel ? state.selectedModel : providerName(state.selectedProvider));
+    const stops = ['Groq', 'Gemini', 'OpenRouter', 'Workers AI'];
+    const activeProviderName = providerName(state.selectedProvider);
+    const chainHtml = stops.map((name, i) => {
+      const isActive = name === activeProviderName || (i === 0 && !stops.includes(activeProviderName));
+      const sep = i < stops.length - 1 ? '<span class="chain-sep" aria-hidden="true"></span>' : '';
+      return `<li><span class="${isActive ? 'chain-active' : ''}">${name}</span>${sep}</li>`;
+    }).join('');
+
+    return `<div class="welcome">
+      <div class="welcome-header-row">
+        <div class="welcome-orb" aria-hidden="true">${ICONS.brain}</div>
+        <ol class="model-chain" aria-label="Models that can share one conversation">${chainHtml}</ol>
+      </div>
+      <h1>One conversation. Every model.</h1>
+      <p>Start with <span class="welcome-model-name">${escapeHtml(activeLabel)}</span>. If it hits a rate limit, AITHERIX hands the full conversation to the next available model and keeps your Project Brain in sync.</p>
+      <div class="suggestion-grid">
+        <button type="button" class="suggestion" data-suggestion="Help me plan a new software project. Ask only for the essential details, then create a practical step-by-step roadmap.">
+          <span class="suggestion-icon">${ICONS.roadmap}</span>
+          <span><strong>Plan a project</strong><small>Turn an idea into a clear build roadmap</small></span>
+        </button>
+        <button type="button" class="suggestion" data-suggestion="Review my code and help me find bugs, security issues and improvements. Ask me to attach the relevant files if needed.">
+          <span class="suggestion-icon">${ICONS.code}</span>
+          <span><strong>Review some code</strong><small>Find bugs, risks and cleaner patterns</small></span>
+        </button>
+        <button type="button" class="suggestion" data-suggestion="Explain this topic clearly, give practical examples and check my understanding with a short quiz.">
+          <span class="suggestion-icon">${ICONS.learn}</span>
+          <span><strong>Learn something</strong><small>Understand a concept step by step</small></span>
+        </button>
+        <button type="button" class="suggestion" data-suggestion="Help me research this question. Separate confirmed facts from assumptions and include useful source links where possible.">
+          <span class="suggestion-icon">${ICONS.search}</span>
+          <span><strong>Research a question</strong><small>Compare ideas and weigh trade-offs</small></span>
+        </button>
+      </div>
+    </div>`;
+  }
   return `<div class="welcome welcome-simple">
     <h1>What's on your mind today?</h1>
   </div>`;
@@ -3400,14 +3439,14 @@ function setAuthMode(mode) {
   backLink?.classList.toggle('hidden', !['forgot', 'reset', 'legacy', 'otp_verify'].includes(mode));
 
   if (mode === 'login') {
-    heading.textContent = 'Welcome back';
-    sub.textContent = 'Sign in to your multi-model AI workspace.';
+    heading.textContent = 'Log in or sign up';
+    sub.textContent = "You'll get smarter responses and can upload files, images, and more.";
     pwLabel.textContent = 'Password';
-    submitLbl.textContent = 'Sign in';
+    submitLbl.textContent = 'Continue';
     renderTurnstileWidget('login');
   } else if (mode === 'signup') {
-    heading.textContent = 'Create your account';
-    sub.textContent = 'Start with free models or bring your own API keys.';
+    heading.textContent = 'Log in or sign up';
+    sub.textContent = "You'll get smarter responses and can upload files, images, and more.";
     pwLabel.textContent = 'Password (min 8 chars)';
     submitLbl.textContent = 'Create account';
     renderTurnstileWidget('signup');
@@ -3441,9 +3480,13 @@ function setAuthMode(mode) {
   }
 }
 
+function closeLoginScreen() {
+  $('#login-screen')?.classList.add('hidden');
+}
+
 function showLoginScreen(notice = '') {
-  $('#login-screen').classList.remove('hidden');
-  $('#app').classList.add('hidden');
+  $('#app')?.classList.remove('hidden');
+  $('#login-screen')?.classList.remove('hidden');
   $('#login-password').value = '';
   $('#login-error').textContent = '';
   const infoEl = $('#login-info');
@@ -3459,7 +3502,7 @@ function showLoginScreen(notice = '') {
     infoEl.textContent = notice;
     infoEl.classList.remove('hidden');
   }
-  setTimeout(() => ($('#login-email')?.offsetParent ? $('#login-email') : $('#login-password'))?.focus(), 50);
+  setTimeout(() => ($('#login-email')?.offsetParent ? $('#login-email') : $('#login-password'))?.focus(), 80);
 }
 
 async function logout() {
@@ -3481,6 +3524,9 @@ async function logout() {
   updateUploadUi();
   updateAccountUi();
   resetEditor();
+  renderProjects();
+  renderChats();
+  renderMessages();
   showLoginScreen();
   toast('Logged out.');
 }
@@ -4034,6 +4080,10 @@ async function init() {
   });
 
   $$('.auth-tab').forEach(tab => tab.addEventListener('click', () => setAuthMode(tab.dataset.authMode)));
+  $('#close-login-screen')?.addEventListener('click', closeLoginScreen);
+  $('#login-screen')?.addEventListener('click', e => {
+    if (e.target === $('#login-screen')) closeLoginScreen();
+  });
   $('#auth-forgot-link')?.addEventListener('click', () => setAuthMode('forgot'));
   $('#auth-legacy-toggle')?.addEventListener('click', () => setAuthMode('legacy'));
   $('#auth-back-login')?.addEventListener('click', () => setAuthMode('login'));
@@ -4450,6 +4500,7 @@ $('#modal-backdrop')?.addEventListener('click', event => {
 // Global keyboard shortcuts
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape') {
+    if (!$('#login-screen')?.classList.contains('hidden')) { closeLoginScreen(); return; }
     if (!$('#account-menu')?.classList.contains('hidden')) { closeAccountMenu(); return; }
     if (!$('#image-lightbox')?.classList.contains('hidden')) { $('#image-lightbox').classList.add('hidden'); return; }
     if (!$('#modal-backdrop').classList.contains('hidden')) { modalCloseFn?.(); return; }
