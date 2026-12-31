@@ -36,22 +36,16 @@
 
       <div id="auth-divider" class="auth-divider hidden"><span>OR</span></div>
 
-      <div class="auth-tabs" role="tablist" aria-label="Authentication mode">
-        <button type="button" class="auth-tab active" data-auth-mode="login" role="tab">Sign in</button>
-        <button type="button" class="auth-tab" data-auth-mode="signup" role="tab">Sign up</button>
-        <button type="button" class="auth-tab hidden" data-auth-mode="otp" id="auth-tab-otp" role="tab">OTP</button>
-      </div>
-
       <form id="login-form" class="auth-form">
+        <div id="auth-email-group">
+          <label for="login-email">Email address</label>
+          <input id="login-email" type="email" autocomplete="email" placeholder="Email address" />
+        </div>
         <div id="auth-name-group" class="hidden">
           <label for="login-name">Name</label>
           <input id="login-name" type="text" autocomplete="name" placeholder="Your name" maxlength="80" />
         </div>
-        <div id="auth-email-group">
-          <label for="login-email">Email</label>
-          <input id="login-email" type="email" autocomplete="email" placeholder="you@example.com" />
-        </div>
-        <div id="auth-password-group">
+        <div id="auth-password-group" class="hidden">
           <label for="login-password" id="login-password-label">Password</label>
           <div class="password-field">
             <input id="login-password" type="password" autocomplete="current-password" placeholder="Enter your password" />

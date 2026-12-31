@@ -377,6 +377,22 @@ export async function handleAuthRoute(request, env, ctx, session) {
     return json({ ok: true }, 200, { 'set-cookie': clearSessionCookie(request) });
   }
 
+  // Check whether an email already exists so the UI can show login password or signup name.
+  if (path === '/api/auth/check-email' && method === 'POST') {
+    if (!(await hasMultiUserSchema(env))) return json({ error: 'Database migrations are required. Run npm run db:remote.' }, 503);
+    const body = await readJson(request);
+    const email = normalizeEmail(body.email);
+    if (!isValidEmail(email)) return json({ error: 'Enter a valid email address.' }, 400);
+
+    const ipKey = `check_email:ip:${getClientIp(request)}`;
+    const ipLimit = await checkRateLimit(env, ipKey, 40, REQUEST_LIMIT_WINDOW_MS);
+    if (ipLimit.blocked) return json({ error: 'Too many requests. Please wait a few minutes.' }, 429);
+    await recordRateHit(env, ipLimit.keyHash, 40, REQUEST_LIMIT_WINDOW_MS);
+
+    const existing = await env.DB.prepare('SELECT id FROM users WHERE email = ?').bind(email).first();
+    return json({ ok: true, exists: Boolean(existing) });
+  }
+
   // Register (email + password)
   if (path === '/api/auth/register' && method === 'POST') {
     if (!(await hasMultiUserSchema(env))) return json({ error: 'Database migrations are required. Run npm run db:remote.' }, 503);

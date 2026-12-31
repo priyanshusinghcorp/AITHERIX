@@ -3293,9 +3293,9 @@ function showProfileModal() {
       <div class="avatar profile-avatar-preview" id="profile-avatar-preview"></div>
       <div class="profile-avatar-actions">
         <div class="profile-avatar-btns">
-          <label class="subtle-button small" for="profile-avatar-file" style="cursor:pointer">Change image</label>
+          <label class="subtle-button" for="profile-avatar-file">Change image</label>
           <input id="profile-avatar-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden />
-          <button type="button" class="subtle-button small danger-text" id="profile-avatar-remove">Remove</button>
+          <button type="button" class="subtle-button danger-text" id="profile-avatar-remove">Remove</button>
         </div>
         <input id="profile-avatar-url" class="modal-input" type="url" placeholder="Or paste https:// image URL…" value="${escapeHtml(/^https:\/\//i.test(draftAvatar) ? draftAvatar : '')}" />
       </div>
@@ -3427,47 +3427,44 @@ function setAuthMode(mode) {
   if (errEl) errEl.textContent = '';
   if (infoEl) { infoEl.textContent = ''; infoEl.classList.add('hidden'); }
 
-  $$('.auth-tab').forEach(t => t.classList.toggle('active', t.dataset.authMode === mode));
   const cfg = state.authConfig || {};
 
   nameGrp?.classList.toggle('hidden', mode !== 'signup');
   emailGrp?.classList.toggle('hidden', mode === 'legacy');
   pwGrp?.classList.toggle('hidden', !['login', 'signup', 'reset', 'legacy'].includes(mode));
-  codeGrp?.classList.toggle('hidden', !['otp_verify', 'reset'].includes(mode));
+  codeGrp?.classList.toggle('hidden', mode !== 'reset');
   forgotLink?.classList.toggle('hidden', !(mode === 'login' && cfg.emailEnabled));
-  legacyToggle?.classList.toggle('hidden', !(mode === 'login' && cfg.legacyPasswordEnabled));
-  backLink?.classList.toggle('hidden', !['forgot', 'reset', 'legacy', 'otp_verify'].includes(mode));
+  legacyToggle?.classList.toggle('hidden', !(mode === 'email' && cfg.legacyPasswordEnabled));
+  backLink?.classList.toggle('hidden', !['login', 'signup', 'forgot', 'reset', 'legacy'].includes(mode));
+  if (backLink) backLink.textContent = mode === 'login' || mode === 'signup' ? 'Use a different email' : 'Back to log in';
 
-  if (mode === 'login') {
+  if (mode === 'email') {
     heading.textContent = 'Log in or sign up';
     sub.textContent = "You'll get smarter responses and can upload files, images, and more.";
-    pwLabel.textContent = 'Password';
     submitLbl.textContent = 'Continue';
     renderTurnstileWidget('login');
+  } else if (mode === 'login') {
+    heading.textContent = 'Welcome back';
+    sub.textContent = 'Enter your password to log in.';
+    pwLabel.textContent = 'Password';
+    submitLbl.textContent = 'Log in';
+    renderTurnstileWidget('login');
+    setTimeout(() => $('#login-password')?.focus(), 40);
   } else if (mode === 'signup') {
-    heading.textContent = 'Log in or sign up';
-    sub.textContent = "You'll get smarter responses and can upload files, images, and more.";
+    heading.textContent = 'Create your account';
+    sub.textContent = 'Add your name and a password to finish signing up.';
     pwLabel.textContent = 'Password (min 8 chars)';
     submitLbl.textContent = 'Create account';
     renderTurnstileWidget('signup');
-  } else if (mode === 'otp') {
-    heading.textContent = 'Sign in with email code';
-    sub.textContent = 'We will email you a 6-digit one-time code.';
-    submitLbl.textContent = 'Send code';
-    renderTurnstileWidget('otp');
-  } else if (mode === 'otp_verify') {
-    heading.textContent = 'Enter verification code';
-    sub.textContent = 'Check your inbox for the 6-digit code.';
-    submitLbl.textContent = 'Verify & sign in';
-    renderTurnstileWidget('otp');
+    setTimeout(() => $('#login-name')?.focus(), 40);
   } else if (mode === 'forgot') {
     heading.textContent = 'Reset your password';
-    sub.textContent = 'Enter your account email to receive a reset code.';
+    sub.textContent = 'Enter your account email to receive a 6-digit reset OTP.';
     submitLbl.textContent = 'Send reset code';
     renderTurnstileWidget('reset');
   } else if (mode === 'reset') {
     heading.textContent = 'Set a new password';
-    sub.textContent = 'Enter the 6-digit code sent to your email.';
+    sub.textContent = 'Enter the 6-digit OTP sent to your email.';
     pwLabel.textContent = 'New password';
     submitLbl.textContent = 'Update password';
     renderTurnstileWidget('reset');
@@ -3496,8 +3493,7 @@ function showLoginScreen(notice = '') {
   $('#auth-divider')?.classList.toggle('hidden', !hasOauth);
   $('#oauth-google')?.classList.toggle('hidden', !cfg.googleEnabled);
   $('#oauth-github')?.classList.toggle('hidden', !cfg.githubEnabled);
-  $('#auth-tab-otp')?.classList.toggle('hidden', !cfg.emailEnabled);
-  setAuthMode(cfg.googleEnabled || cfg.githubEnabled || cfg.emailEnabled || state.authConfig?.authEnabled ? 'login' : 'legacy');
+  setAuthMode(cfg.googleEnabled || cfg.githubEnabled || cfg.emailEnabled || state.authConfig?.authEnabled ? 'email' : 'legacy');
   if (notice && infoEl) {
     infoEl.textContent = notice;
     infoEl.classList.remove('hidden');
@@ -4086,7 +4082,7 @@ async function init() {
   });
   $('#auth-forgot-link')?.addEventListener('click', () => setAuthMode('forgot'));
   $('#auth-legacy-toggle')?.addEventListener('click', () => setAuthMode('legacy'));
-  $('#auth-back-login')?.addEventListener('click', () => setAuthMode('login'));
+  $('#auth-back-login')?.addEventListener('click', () => setAuthMode('email'));
 
   $('#login-form').addEventListener('submit', async event => {
     event.preventDefault();
@@ -4103,7 +4099,11 @@ async function init() {
       const code = ($('#login-code')?.value || '').trim();
       const turnstileToken = state.turnstileToken || '';
 
-      if (state.authMode === 'legacy') {
+      if (state.authMode === 'email') {
+        const res = await api('/api/auth/check-email', { method: 'POST', body: JSON.stringify({ email }) });
+        setAuthMode(res.exists ? 'login' : 'signup');
+        return;
+      } else if (state.authMode === 'legacy') {
         const res = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ password }) });
         state.user = res.user || null;
       } else if (state.authMode === 'login') {
@@ -4112,19 +4112,10 @@ async function init() {
       } else if (state.authMode === 'signup') {
         const res = await api('/api/auth/register', { method: 'POST', body: JSON.stringify({ name, email, password, turnstileToken }) });
         state.user = res.user || null;
-      } else if (state.authMode === 'otp') {
-        await api('/api/auth/otp/request', { method: 'POST', body: JSON.stringify({ email, purpose: 'login_otp', turnstileToken }) });
-        setAuthMode('otp_verify');
-        infoEl.textContent = 'Check your email for the 6-digit code.';
-        infoEl.classList.remove('hidden');
-        return;
-      } else if (state.authMode === 'otp_verify') {
-        const res = await api('/api/auth/otp/verify', { method: 'POST', body: JSON.stringify({ email, code, purpose: 'login_otp' }) });
-        state.user = res.user || null;
       } else if (state.authMode === 'forgot') {
         await api('/api/auth/password/forgot', { method: 'POST', body: JSON.stringify({ email, turnstileToken }) });
         setAuthMode('reset');
-        infoEl.textContent = 'If an account exists, a reset code has been sent.';
+        infoEl.textContent = 'If an account exists, a reset OTP has been sent.';
         infoEl.classList.remove('hidden');
         return;
       } else if (state.authMode === 'reset') {
