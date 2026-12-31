@@ -2858,10 +2858,6 @@ async function showSettings(initialTab = 'keys') {
 
   showModal('AITHERIX settings', 'Paste your own API keys, test connections, and customize preferences.', content, 'Done', async close => close(), {
     hideCancel: true,
-    leftAction: state.authRequired && state.authenticated ? {
-      label: 'Log out',
-      onClick: async close => { close(); await logout(); },
-    } : null,
   });
 
   const modal = $('#modal-card');
@@ -3433,7 +3429,7 @@ function setAuthMode(mode) {
   emailGrp?.classList.toggle('hidden', mode === 'legacy');
   pwGrp?.classList.toggle('hidden', !['login', 'signup', 'reset', 'legacy'].includes(mode));
   codeGrp?.classList.toggle('hidden', mode !== 'reset');
-  forgotLink?.classList.toggle('hidden', !(mode === 'login' && cfg.emailEnabled));
+  forgotLink?.classList.toggle('hidden', !((mode === 'email' || mode === 'login') && cfg.emailEnabled));
   legacyToggle?.classList.toggle('hidden', !(mode === 'email' && cfg.legacyPasswordEnabled));
   backLink?.classList.toggle('hidden', !['login', 'signup', 'forgot', 'reset', 'legacy'].includes(mode));
   if (backLink) backLink.textContent = mode === 'login' || mode === 'signup' ? 'Use a different email' : 'Back to log in';
