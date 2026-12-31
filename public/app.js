@@ -30,6 +30,29 @@ const ICONS = {
 };
 
 const BYOK_STORAGE_KEY = 'aitherix-byok-keys';
+const TTS_STORAGE_KEY = 'aitherix-tts-prefs';
+
+function loadTtsPrefs() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(TTS_STORAGE_KEY) || '{}');
+    const rate = Number(parsed?.rate);
+    return {
+      voiceName: typeof parsed?.voiceName === 'string' ? parsed.voiceName : '',
+      rate: Number.isFinite(rate) && rate >= 0.75 && rate <= 1.5 ? rate : 1.0,
+    };
+  } catch {
+    return { voiceName: '', rate: 1.0 };
+  }
+}
+
+function saveTtsPrefs(prefs) {
+  try {
+    localStorage.setItem(TTS_STORAGE_KEY, JSON.stringify({
+      voiceName: prefs?.voiceName || '',
+      rate: Number(prefs?.rate) || 1.0,
+    }));
+  } catch { /* ignore storage errors */ }
+}
 
 function loadByokKeys() {
   try {
@@ -86,6 +109,7 @@ const state = {
   fileSearch: '', memory: { summary: '', currentTask: '', completed: [], decisions: [], nextSteps: [] },
   memoryDirty: false, attached: [], checkpoints: [], sending: false, abortController: null,
   chatSearch: '', codeBlocks: new Map(), tableData: new Map(), autoScroll: true, speakingMessageId: null,
+  ttsRunId: 0, ttsPrefs: loadTtsPrefs(),
   activeRecognition: null, activePreviewUrl: null, uploading: [],
   capFilter: 'all', byokKeys: loadByokKeys(),
   vaultKeys: [], customModels: [],
@@ -188,12 +212,154 @@ async function copyToClipboard(text) {
 function stripMarkdownForSpeech(source = '') {
   return String(source)
     .replace(/```[\w.+-]*\n?([\s\S]*?)```/g, ' Code snippet omitted. ')
-    .replace(/`([^`]+)`/g, '$1')
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, (_m, alt) => alt ? ` Image: ${alt}. ` : ' Image. ')
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/https?:\/\/[^\s)]+/gi, 'link')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/^[ \t]*\|?[\s:|-]+\|[\s:|-]+\|?[ \t]*$/gm, ' ')
+    .replace(/\|/g, ', ')
+    .replace(/^[ \t]*(?:---|\*\*\*|___)[ \t]*$/gm, '. ')
     .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^[ \t]*[-*•]\s+/gm, '')
+    .replace(/^[ \t]*\d+[.)]\s+/gm, '')
     .replace(/[*_~>]+/g, '')
-    .replace(/\n+/g, ' ')
+    .replace(/&amp;/g, ' and ')
+    .replace(/&lt;/g, ' less than ')
+    .replace(/&gt;/g, ' greater than ')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/\be\.g\.\s*/gi, 'for example, ')
+    .replace(/\bi\.e\.\s*/gi, 'that is, ')
+    .replace(/\betc\.\b/gi, 'et cetera')
+    .replace(/\bvs\.\s*/gi, 'versus ')
+    .replace(/\bw\/o\b/gi, 'without')
+    .replace(/\bw\/\s*/gi, 'with ')
+    .replace(/\s*&\s*/g, ' and ')
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, ' ')
+    .replace(/\n{2,}/g, '. ')
+    .replace(/\n+/g, ', ')
+    .replace(/\s*([.,!?])\s*/g, '$1 ')
+    .replace(/([.,!?]){2,}/g, '$1')
+    .replace(/\s{2,}/g, ' ')
     .trim();
+}
+
+const US_VOICE_RANKS = [
+  /ava.*(premium|enhanced|natural|online)/i,
+  /zoe.*(premium|enhanced|natural|online)/i,
+  /allison.*(premium|enhanced|natural|online)/i,
+  /microsoft aria online/i,
+  /microsoft jenny online/i,
+  /microsoft andrew online/i,
+  /microsoft emma online/i,
+  /microsoft guy online/i,
+  /microsoft brian online/i,
+  /microsoft ava online/i,
+  /google us english/i,
+  /\bsamantha\b/i,
+  /\balex\b/i,
+  /\bava\b/i,
+  /\bzoe\b/i,
+  /\ballison\b/i,
+  /\bnicky\b/i,
+  /\bevan\b/i,
+  /\baaron\b/i,
+  /natural|neural|enhanced|premium/i,
+  /microsoft (zira|david|mark)/i,
+];
+
+function scoreEnglishVoice(voice) {
+  const lang = String(voice?.lang || '').replace('_', '-').toLowerCase();
+  const name = String(voice?.name || '');
+  let score = 0;
+  if (lang === 'en-us') score += 1000;
+  else if (lang.startsWith('en-us')) score += 900;
+  else if (lang.startsWith('en')) score += 200;
+  else return -1;
+  for (let i = 0; i < US_VOICE_RANKS.length; i++) {
+    if (US_VOICE_RANKS[i].test(name)) {
+      score += 500 - i * 15;
+      break;
+    }
+  }
+  if (voice.localService) score += 20;
+  if (voice.default && lang.startsWith('en-us')) score += 10;
+  return score;
+}
+
+function getEnglishVoices() {
+  if (!('speechSynthesis' in window)) return [];
+  const all = speechSynthesis.getVoices() || [];
+  return all
+    .map(v => ({ voice: v, score: scoreEnglishVoice(v) }))
+    .filter(item => item.score >= 0)
+    .sort((a, b) => b.score - a.score)
+    .map(item => item.voice);
+}
+
+function pickAmericanVoice(preferredName = '') {
+  const voices = getEnglishVoices();
+  if (!voices.length) return null;
+  if (preferredName) {
+    const exact = voices.find(v => v.name === preferredName);
+    if (exact) return exact;
+  }
+  return voices[0];
+}
+
+function splitSpeechChunks(text, maxLen = 220) {
+  const clean = String(text || '').trim();
+  if (!clean) return [];
+  if (clean.length <= maxLen) return [clean];
+  const sentences = clean.match(/[^.!?]+[.!?]+|[^.!?]+$/g) || [clean];
+  const chunks = [];
+  let buf = '';
+  for (const raw of sentences) {
+    const part = raw.trim();
+    if (!part) continue;
+    if ((buf ? buf.length + 1 : 0) + part.length <= maxLen) {
+      buf = buf ? `${buf} ${part}` : part;
+    } else {
+      if (buf) chunks.push(buf);
+      if (part.length <= maxLen) {
+        buf = part;
+      } else {
+        // Break extra-long clauses on commas or spaces so speech stays responsive.
+        const words = part.split(/\s+/);
+        buf = '';
+        for (const w of words) {
+          if ((buf ? buf.length + 1 : 0) + w.length <= maxLen) buf = buf ? `${buf} ${w}` : w;
+          else { if (buf) chunks.push(buf); buf = w; }
+        }
+      }
+    }
+  }
+  if (buf) chunks.push(buf);
+  return chunks;
+}
+
+function updateReadAloudButtons() {
+  $$('[data-read-message]').forEach(btn => {
+    const active = Boolean(state.speakingMessageId && btn.dataset.readMessage === state.speakingMessageId);
+    btn.classList.toggle('speaking', active);
+    const label = btn.querySelector('span');
+    if (label) label.textContent = active ? 'Stop reading' : 'Read aloud';
+  });
+}
+
+function stopReadAloud() {
+  state.ttsRunId += 1;
+  state.speakingMessageId = null;
+  if ('speechSynthesis' in window) {
+    try { speechSynthesis.cancel(); } catch { /* ignore */ }
+  }
+  updateReadAloudButtons();
+}
+
+function stopVoiceInput() {
+  if (state.activeRecognition) {
+    try { state.activeRecognition.stop(); } catch { /* ignore */ }
+  }
 }
 
 function isNearBottom(panel, threshold = 110) {
@@ -249,8 +415,8 @@ function renderMarkdown(source, messageId = 'msg') {
 
   let value = escapeHtml(raw);
 
-  // Links (only safe same-origin images allowed), bold, italic, strikethrough
-  value = value.replace(/!\[([^\]]*)\]\((\/api\/files\/[^)\s]+)\)/g, '<img class="inline-md-img" src="$2" alt="$1" loading="lazy" />');
+  // Links (only safe same-origin file download images allowed), bold, italic, strikethrough
+  value = value.replace(/!\[([^\]]*)\]\((\/api\/files\/[a-zA-Z0-9._-]+\/download(?:\?inline=1)?)\)/g, '<img class="inline-md-img" src="$2" alt="$1" loading="lazy" />');
   value = value.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
   value = value.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
   value = value.replace(/~~([^~]+)~~/g, '<del>$1</del>');
@@ -1112,6 +1278,7 @@ function normalizeMemory(memory) {
 }
 
 async function createConversation() {
+  stopReadAloud();
   const data = await api(`/api/projects/${state.activeProject.id}/conversations`, { method: 'POST', body: '{}' });
   state.activeConversation = data.conversation;
   state.conversations.unshift(data.conversation);
@@ -2430,6 +2597,20 @@ async function showSettings(initialTab = 'keys') {
         <label class="toggle-label"><input type="checkbox" id="settings-paid-toggle" ${state.showPaidModels ? 'checked' : ''}><span class="toggle"></span></label>
       </div>
       <div class="modal-form" style="margin-top:10px">
+        <label for="settings-tts-voice">Read-aloud voice (American English)</label>
+        <div class="byok-input-row">
+          <select id="settings-tts-voice" class="modal-input" style="flex:1"></select>
+          <button type="button" class="subtle-button" id="settings-tts-test">Test</button>
+        </div>
+        <label for="settings-tts-rate">Speaking speed</label>
+        <select id="settings-tts-rate" class="modal-input">
+          <option value="0.9">0.9x · Relaxed</option>
+          <option value="1">1.0x · Natural (American)</option>
+          <option value="1.1">1.1x · Brisk</option>
+          <option value="1.25">1.25x · Fast</option>
+        </select>
+      </div>
+      <div class="modal-form" style="margin-top:10px">
         <label for="settings-system-instructions">Personal instructions (shared across projects)</label>
         <textarea id="settings-system-instructions" class="modal-input modal-textarea" rows="3" maxlength="2000" placeholder="Optional tone, language, or coding preferences…"></textarea>
         <button type="button" class="subtle-button" id="settings-save-prefs" style="align-self:flex-start;margin-top:6px">Save instructions</button>
@@ -2616,6 +2797,44 @@ async function showSettings(initialTab = 'keys') {
     if (paidChk) paidChk.checked = state.showPaidModels;
     await loadModels(state.selectedProvider, true);
   });
+  const voiceSelect = $('#settings-tts-voice');
+  const rateSelect = $('#settings-tts-rate');
+  const populateVoices = () => {
+    if (!voiceSelect) return;
+    const voices = getEnglishVoices();
+    const cur = state.ttsPrefs.voiceName || '';
+    const autoVoice = pickAmericanVoice('');
+    const autoLabel = autoVoice ? `Auto (${autoVoice.name})` : 'Auto (American English)';
+    voiceSelect.innerHTML = `<option value="">${escapeHtml(autoLabel)}</option>` +
+      voices.map(v => `<option value="${escapeHtml(v.name)}" ${v.name === cur ? 'selected' : ''}>${escapeHtml(v.name)} (${escapeHtml(v.lang)})</option>`).join('');
+  };
+  populateVoices();
+  if ('speechSynthesis' in window) {
+    speechSynthesis.addEventListener?.('voiceschanged', populateVoices, { once: true });
+  }
+  if (rateSelect) rateSelect.value = String(state.ttsPrefs.rate || 1);
+  voiceSelect?.addEventListener('change', () => {
+    state.ttsPrefs.voiceName = voiceSelect.value || '';
+    saveTtsPrefs(state.ttsPrefs);
+  });
+  rateSelect?.addEventListener('change', () => {
+    state.ttsPrefs.rate = Number(rateSelect.value) || 1;
+    saveTtsPrefs(state.ttsPrefs);
+  });
+  $('#settings-tts-test')?.addEventListener('click', () => {
+    if (!('speechSynthesis' in window)) {
+      toast('Read aloud is not supported in this browser.', 'error');
+      return;
+    }
+    stopReadAloud();
+    const sample = new SpeechSynthesisUtterance('Hey there! Your American English voice is ready to go.');
+    sample.lang = 'en-US';
+    sample.rate = state.ttsPrefs.rate || 1;
+    sample.pitch = 1;
+    const chosen = pickAmericanVoice(state.ttsPrefs.voiceName);
+    if (chosen) sample.voice = chosen;
+    speechSynthesis.speak(sample);
+  });
   $('#settings-save-prefs')?.addEventListener('click', async () => {
     const val = $('#settings-system-instructions')?.value || '';
     await api('/api/user/settings', { method: 'PUT', body: JSON.stringify({ systemInstructions: val }) });
@@ -2705,20 +2924,51 @@ function toggleReadAloud(messageId) {
     return;
   }
   if (state.speakingMessageId === messageId) {
-    speechSynthesis.cancel();
-    state.speakingMessageId = null;
-    renderMessages();
+    stopReadAloud();
     return;
   }
   const message = state.messages.find(m => m.id === messageId);
   if (!message) return;
-  speechSynthesis.cancel();
-  const utterance = new SpeechSynthesisUtterance(stripMarkdownForSpeech(message.content));
-  utterance.onend = () => { state.speakingMessageId = null; renderMessages(); };
-  utterance.onerror = () => { state.speakingMessageId = null; renderMessages(); };
+  stopReadAloud();
+  const speechText = stripMarkdownForSpeech(message.content);
+  const chunks = splitSpeechChunks(speechText);
+  if (!chunks.length) {
+    toast('Nothing to read aloud in this message.', 'error');
+    return;
+  }
+  const runId = ++state.ttsRunId;
+  const chosenVoice = pickAmericanVoice(state.ttsPrefs.voiceName);
+  const rate = state.ttsPrefs.rate || 1.0;
   state.speakingMessageId = messageId;
-  renderMessages();
-  speechSynthesis.speak(utterance);
+  updateReadAloudButtons();
+
+  const speakChunk = index => {
+    if (state.ttsRunId !== runId) return;
+    if (index >= chunks.length) {
+      state.speakingMessageId = null;
+      updateReadAloudButtons();
+      return;
+    }
+    const utterance = new SpeechSynthesisUtterance(chunks[index]);
+    utterance.lang = 'en-US';
+    utterance.rate = rate;
+    utterance.pitch = 1.0;
+    if (chosenVoice) utterance.voice = chosenVoice;
+    utterance.onend = () => {
+      if (state.ttsRunId !== runId) return;
+      speakChunk(index + 1);
+    };
+    utterance.onerror = event => {
+      if (state.ttsRunId !== runId) return;
+      if (event?.error !== 'canceled' && event?.error !== 'interrupted') {
+        toast('Could not finish reading aloud.', 'error');
+      }
+      state.speakingMessageId = null;
+      updateReadAloudButtons();
+    };
+    speechSynthesis.speak(utterance);
+  };
+  speakChunk(0);
 }
 
 async function guardNotSending() {
@@ -2902,6 +3152,8 @@ function showLoginScreen() {
 }
 
 async function logout() {
+  stopReadAloud();
+  stopVoiceInput();
   try { await api('/api/auth/logout', { method: 'POST', body: '{}' }); } catch { /* ignore */ }
   state.authenticated = false;
   state.user = null;
@@ -3716,6 +3968,7 @@ $('#theme-toggle')?.addEventListener('click', () => {
 
 $('#composer-form').addEventListener('submit', event => {
   event.preventDefault();
+  stopVoiceInput();
   const input = $('#prompt-input');
   const text = input.value.trim();
   if (!text) {
@@ -3991,6 +4244,7 @@ document.addEventListener('click', async event => {
   const chatButton = event.target.closest('[data-chat]');
   if (chatButton) {
     if (chatButton.dataset.chat !== state.activeConversation?.id && !(await guardNotSending())) return;
+    stopReadAloud();
     state.activeConversation = state.conversations.find(c => c.id === chatButton.dataset.chat);
     await loadConversationMessages();
     renderChats();
@@ -4167,36 +4421,80 @@ document.addEventListener('click', async event => {
   }
 });
 
-// Voice input with clean start/stop toggle
+// Voice input (American English dictation with live interim text)
 $('#voice-button').addEventListener('click', () => {
   if (state.activeRecognition) {
-    state.activeRecognition.stop();
+    stopVoiceInput();
     return;
   }
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!Recognition) {
-    toast('Voice input is not supported in this browser. Try Chrome or Edge.', 'error');
+    toast('Voice input is not supported in this browser. Try Chrome, Edge, or Safari.', 'error');
     return;
   }
+  stopReadAloud();
+  const input = $('#prompt-input');
+  const baseText = input.value;
+  const separator = baseText && !/\s$/.test(baseText) ? ' ' : '';
+  let finalTranscript = '';
+
   const recognition = new Recognition();
-  recognition.lang = navigator.language || 'en-US';
-  recognition.interimResults = false;
+  recognition.lang = 'en-US';
+  recognition.interimResults = true;
+  recognition.maxAlternatives = 1;
   state.activeRecognition = recognition;
   $('#voice-button').classList.add('active');
   recognition.onresult = event => {
-    const input = $('#prompt-input');
-    input.value += (input.value ? ' ' : '') + event.results[0][0].transcript;
+    let interim = '';
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      const piece = event.results[i][0]?.transcript || '';
+      if (event.results[i].isFinal) finalTranscript += piece;
+      else interim += piece;
+    }
+    const combined = (finalTranscript + interim).trim();
+    if (!combined) return;
+    const formatted = !baseText && combined.length > 0
+      ? combined.charAt(0).toUpperCase() + combined.slice(1)
+      : combined;
+    input.value = `${baseText}${separator}${formatted}`;
     input.dispatchEvent(new Event('input'));
-    input.focus();
   };
   recognition.onerror = event => {
-    if (event.error !== 'aborted') toast('Voice input could not be completed.', 'error');
+    const messages = {
+      'not-allowed': 'Microphone permission was denied. Allow mic access in your browser settings.',
+      'service-not-allowed': 'Voice input is blocked by this browser.',
+      'audio-capture': 'No microphone was found.',
+      'no-speech': 'Did not hear anything. Tap the mic and try again.',
+      network: 'Voice input needs an internet connection.',
+    };
+    if (event.error !== 'aborted') {
+      toast(messages[event.error] || 'Voice input could not be completed.', 'error');
+    }
   };
   recognition.onend = () => {
     state.activeRecognition = null;
     $('#voice-button').classList.remove('active');
+    if (state.view === 'chat' && !state.sending && $('#modal-backdrop')?.classList.contains('hidden')) {
+      input.focus();
+    }
   };
-  recognition.start();
+  try {
+    recognition.start();
+  } catch {
+    state.activeRecognition = null;
+    $('#voice-button').classList.remove('active');
+    toast('Could not start the microphone. Try again.', 'error');
+  }
 });
+
+window.addEventListener('beforeunload', () => {
+  stopReadAloud();
+  stopVoiceInput();
+});
+
+if ('speechSynthesis' in window) {
+  // Warm up voices early so American English voices are ready on the first tap.
+  try { speechSynthesis.getVoices(); } catch { /* ignore */ }
+}
 
 init();

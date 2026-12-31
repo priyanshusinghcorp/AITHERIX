@@ -397,7 +397,7 @@ export async function handleAuthRoute(request, env, ctx, session) {
     const pwErr = validatePasswordStrength(password);
     if (pwErr) return json({ error: pwErr }, 400);
 
-    await recordRateHit(env, ipKey, REQUEST_MAX_ATTEMPTS * 2, REQUEST_LIMIT_WINDOW_MS);
+    await recordRateHit(env, ipLimit.keyHash, REQUEST_MAX_ATTEMPTS * 2, REQUEST_LIMIT_WINDOW_MS);
 
     const existing = await env.DB.prepare('SELECT id FROM users WHERE email = ?').bind(email).first();
     if (existing) {
@@ -522,7 +522,7 @@ export async function handleAuthRoute(request, env, ctx, session) {
     const limitKey = `otp:${getClientIp(request)}:${email}`;
     const limit = await checkRateLimit(env, limitKey, REQUEST_MAX_ATTEMPTS, REQUEST_LIMIT_WINDOW_MS);
     if (limit.blocked) return json({ error: 'Too many OTP requests. Please wait 10 minutes.' }, 429);
-    await recordRateHit(env, limitKey, REQUEST_MAX_ATTEMPTS, REQUEST_LIMIT_WINDOW_MS);
+    await recordRateHit(env, limit.keyHash, REQUEST_MAX_ATTEMPTS, REQUEST_LIMIT_WINDOW_MS);
 
     const user = await env.DB.prepare('SELECT id, email, status FROM users WHERE email = ?').bind(email).first();
     if (user && user.status !== 'active') return json({ ok: true, message: 'If the account is eligible, a code has been sent.' });
@@ -545,8 +545,16 @@ export async function handleAuthRoute(request, env, ctx, session) {
       return json({ error: 'Enter a valid email and 6-digit code.' }, 400);
     }
 
+    const verifyKey = `otp_verify:${getClientIp(request)}:${email}`;
+    const verifyLimit = await checkRateLimit(env, verifyKey, LOGIN_MAX_FAILURES, LOGIN_WINDOW_MS);
+    if (verifyLimit.blocked) return json({ error: 'Too many verification attempts. Please wait 10 minutes.' }, 429);
+
     const check = await verifyEmailToken(env, { email, purpose, code });
-    if (!check.ok) return json({ error: check.error }, 400);
+    if (!check.ok) {
+      await recordRateHit(env, verifyLimit.keyHash, LOGIN_MAX_FAILURES, LOGIN_WINDOW_MS);
+      return json({ error: check.error }, 400);
+    }
+    await clearRateLimit(env, verifyLimit.keyHash);
 
     let user = await env.DB.prepare('SELECT * FROM users WHERE email = ?').bind(email).first();
     if (purpose === 'verify_email') {
@@ -598,7 +606,7 @@ export async function handleAuthRoute(request, env, ctx, session) {
     const limitKey = `reset:${getClientIp(request)}:${email}`;
     const limit = await checkRateLimit(env, limitKey, REQUEST_MAX_ATTEMPTS, REQUEST_LIMIT_WINDOW_MS);
     if (limit.blocked) return json({ error: 'Too many reset requests. Please wait 10 minutes.' }, 429);
-    await recordRateHit(env, limitKey, REQUEST_MAX_ATTEMPTS, REQUEST_LIMIT_WINDOW_MS);
+    await recordRateHit(env, limit.keyHash, REQUEST_MAX_ATTEMPTS, REQUEST_LIMIT_WINDOW_MS);
 
     const user = await env.DB.prepare('SELECT id, email, status FROM users WHERE email = ?').bind(email).first();
     if (user && user.status === 'active') {
@@ -625,8 +633,16 @@ export async function handleAuthRoute(request, env, ctx, session) {
     const pwErr = validatePasswordStrength(newPassword);
     if (pwErr) return json({ error: pwErr }, 400);
 
+    const resetKey = `reset_verify:${getClientIp(request)}:${email}`;
+    const resetLimit = await checkRateLimit(env, resetKey, LOGIN_MAX_FAILURES, LOGIN_WINDOW_MS);
+    if (resetLimit.blocked) return json({ error: 'Too many reset attempts. Please wait 10 minutes.' }, 429);
+
     const check = await verifyEmailToken(env, { email, purpose: 'reset_password', code });
-    if (!check.ok) return json({ error: check.error }, 400);
+    if (!check.ok) {
+      await recordRateHit(env, resetLimit.keyHash, LOGIN_MAX_FAILURES, LOGIN_WINDOW_MS);
+      return json({ error: check.error }, 400);
+    }
+    await clearRateLimit(env, resetLimit.keyHash);
 
     const user = await env.DB.prepare('SELECT * FROM users WHERE email = ?').bind(email).first();
     if (!user) return json({ error: 'Account not found.' }, 404);
@@ -879,12 +895,20 @@ export async function handleAuthRoute(request, env, ctx, session) {
     const pwErr = validatePasswordStrength(newPassword);
     if (pwErr) return json({ error: pwErr }, 400);
 
+    const pwChangeKey = `pw_change:${session.user.id}:${getClientIp(request)}`;
+    const pwChangeLimit = await checkRateLimit(env, pwChangeKey, LOGIN_MAX_FAILURES, LOGIN_WINDOW_MS);
+    if (pwChangeLimit.blocked) return json({ error: 'Too many failed password attempts. Please wait 10 minutes.' }, 429);
+
     const user = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(session.user.id).first();
     if (!user) return json({ error: 'Account not found.' }, 404);
     if (user.password_hash) {
       const ok = await verifyPassword(currentPassword, user.password_hash);
-      if (!ok) return json({ error: 'Current password is incorrect.' }, 401);
+      if (!ok) {
+        await recordRateHit(env, pwChangeLimit.keyHash, LOGIN_MAX_FAILURES, LOGIN_WINDOW_MS);
+        return json({ error: 'Current password is incorrect.' }, 401);
+      }
     }
+    await clearRateLimit(env, pwChangeLimit.keyHash);
     const newHash = await hashPassword(newPassword);
     await env.DB.prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?')
       .bind(newHash, now(), user.id).run();

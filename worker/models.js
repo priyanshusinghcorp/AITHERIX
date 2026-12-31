@@ -154,6 +154,7 @@ export function trimHistoryForBudget(messages, maxChars = 14000, maxMessages = 1
   let total = 0;
   for (let i = recent.length - 1; i >= 0; i--) {
     const content = String(recent[i].content || '');
+    if (!content.trim() && i !== recent.length - 1) continue;
     const sliceLimit = i === recent.length - 1 ? maxChars : Math.min(3500, maxChars - total);
     if (sliceLimit <= 120 && kept.length > 0) break;
     const trimmed = content.length > sliceLimit ? content.slice(0, Math.max(120, sliceLimit)) + '\n…[trimmed]' : content;

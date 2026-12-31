@@ -138,18 +138,28 @@ export function isValidEmail(email) {
   return e.length >= 5 && e.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e);
 }
 
-// Block localhost, link-local, private IPs, and non-HTTPS URLs to prevent SSRF.
+// Block localhost, link-local, private/alternate-encoded IPs, and non-HTTPS URLs to prevent SSRF.
 export function isSafeCustomBaseUrl(rawUrl) {
   try {
     const parsed = new URL(String(rawUrl || '').trim());
     if (parsed.protocol !== 'https:') return false;
     if (parsed.username || parsed.password) return false;
-    const host = parsed.hostname.toLowerCase();
+    const host = parsed.hostname.toLowerCase().replace(/\.+$/, '');
     if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.localhost')) return false;
     if (/^(127\.|10\.|192\.168\.|169\.254\.|0\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(host)) return false;
     if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(host)) return false;
-    if (/^\d+$/.test(host)) return false; // integer IP bypass
-    if (host.startsWith('[') && (host === '[::1]' || host === '[::]' || /^\[(fc|fd|fe80|::ffff:)/i.test(host))) return false;
+    if (/^\d+$/.test(host) || /^0x[0-9a-f]+$/i.test(host)) return false; // integer / hex IP bypass
+    // Block octal or hex dotted quads (e.g. 0177.0.0.1, 0x7f.0.0.1).
+    if (/^((0x[0-9a-f]+|0[0-7]+|\d+)\.){1,3}(0x[0-9a-f]+|0[0-7]+|\d+)$/i.test(host)) {
+      const octets = host.split('.');
+      if (octets.some(o => /^0x/i.test(o) || (o.length > 1 && o.startsWith('0')))) return false;
+    }
+    if (host.startsWith('[')) {
+      const inner = host.slice(1, -1);
+      if (inner === '::1' || inner === '::' || /^0*:0*:0*:0*:0*:0*:0*:0*1?$/.test(inner) || /^(fc|fd|fe[89ab]|::ffff:)/i.test(inner)) {
+        return false;
+      }
+    }
     return true;
   } catch {
     return false;

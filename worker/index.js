@@ -7,7 +7,7 @@ import {
 import { encryptApiKey, decryptApiKey } from './crypto.js';
 import {
   getAuthSession, handleAuthRoute, hasMultiUserSchema, ensureOwnerAccount,
-  clearSessionCookie, sanitizeUser,
+  clearSessionCookie, sanitizeUser, checkRateLimit, recordRateHit,
 } from './auth.js';
 import {
   DEFAULT_MODELS, inferModelCapabilities, getMaxTokens, normalizeModelEntry,
@@ -1125,13 +1125,15 @@ async function handleChatRequest(request, env, ctx, user, { stream = false } = {
   let actual = null;
   let lastError = null;
   const attempts = [];
-  let compactMode = false;
+  const compactProviders = new Set();
 
-  for (const candidate of candidates) {
+  for (let i = 0; i < candidates.length; i++) {
+    const candidate = candidates[i];
+    const isCompact = compactProviders.has(candidate.provider);
     try {
-      // Keep Groq free tier well within 8k TPM limit.
-      const budget = compactMode ? 6000 : (candidate.provider === 'groq' ? 11000 : 26000);
-      const messagesForCall = trimHistoryForBudget(rawHistory, budget, compactMode ? 8 : 18);
+      // Keep Groq free tier well within 8k TPM without shrinking larger fallback providers.
+      const budget = candidate.provider === 'groq' ? (isCompact ? 6000 : 11000) : (isCompact ? 12000 : 26000);
+      const messagesForCall = trimHistoryForBudget(rawHistory, budget, isCompact ? 8 : 18);
       prepared = await executeProviderCall(
         env, candidate, candidate.fallback ? 'auto' : effort,
         systemPrompt, messagesForCall, attachments,
@@ -1151,8 +1153,13 @@ async function handleChatRequest(request, env, ctx, user, { stream = false } = {
         code: error.code,
         reason: summarizeProviderError(error),
       });
-      if (error.status === 413) compactMode = true;
       if (stream && upstreamAbort.signal.aborted) break;
+      if (error.status === 413 && !isCompact) {
+        compactProviders.add(candidate.provider);
+        // Retry the same candidate once in compact mode before moving to fallback.
+        i -= 1;
+        continue;
+      }
       if (!autoFallback || !shouldFallback(error)) break;
     }
   }
@@ -1383,10 +1390,19 @@ async function testProvider(request, env, user) {
   const body = await readJson(request);
   const provider = body.provider || 'groq';
   if (!VALID_PROVIDERS.has(provider)) return json({ error: 'Unknown provider.' }, 400);
+
+  if (env.DB) {
+    const rate = await checkRateLimit(env, `provider_test:${user.id}`, 15, 10 * 60 * 1000);
+    if (rate.blocked) return json({ ok: false, error: 'Too many connection tests. Please wait a few minutes.' }, 429);
+    await recordRateHit(env, rate.keyHash, 15, 10 * 60 * 1000);
+  }
+
   const byokKeys = normalizeByokKeys(body.byokKeys || readByokFromHeader(request));
   const vaultEntries = await listVaultEntries(env, user.id, { includeDecrypted: true });
   const customEntries = await getCustomModelsForUser(env, user.id);
-  const allowServer = isOwnerOrAdmin(user) || env.PUBLIC_SERVER_KEYS !== 'false';
+  const dailyLimit = getDailyServerLimit(env, user);
+  const usedToday = Number.isFinite(dailyLimit) ? await countTodayServerRequests(env, user.id) : 0;
+  const allowServer = (isOwnerOrAdmin(user) || env.PUBLIC_SERVER_KEYS !== 'false') && usedToday < dailyLimit;
   const creds = getCredentialOptions(env, provider, { byokKeys, vaultEntries, vaultKeyId: body.vaultKeyId || null, allowServerKeys: allowServer });
   if (!creds.length) return json({ ok: false, error: `${providerLabelFor(provider, byokKeys, vaultEntries)} has no API key or binding configured.` }, 400);
 
@@ -1811,17 +1827,17 @@ async function routeApi(request, env, ctx = null) {
       requireDb(env);
       const q = String(url.searchParams.get('q') || '').trim();
       if (q.length < 2) return json({ conversations: [], messages: [], files: [] });
-      const like = `%${q}%`;
+      const like = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
       const [convRows, msgRows, fileRows] = await Promise.all([
-        env.DB.prepare('SELECT id, project_id, title, updated_at FROM conversations WHERE user_id = ? AND title LIKE ? ORDER BY updated_at DESC LIMIT 15').bind(user.id, like).all(),
+        env.DB.prepare("SELECT id, project_id, title, updated_at FROM conversations WHERE user_id = ? AND title LIKE ? ESCAPE '\\' ORDER BY updated_at DESC LIMIT 15").bind(user.id, like).all(),
         env.DB.prepare(`
           SELECT m.id, m.conversation_id, m.role, substr(m.content, 1, 220) AS snippet, c.title AS conversation_title, c.project_id
           FROM messages m
           JOIN conversations c ON c.id = m.conversation_id
-          WHERE c.user_id = ? AND m.content LIKE ?
+          WHERE c.user_id = ? AND m.content LIKE ? ESCAPE '\\'
           ORDER BY m.created_at DESC LIMIT 20
         `).bind(user.id, like).all(),
-        env.DB.prepare('SELECT id, project_id, name, size, updated_at FROM files WHERE user_id = ? AND name LIKE ? ORDER BY updated_at DESC LIMIT 15').bind(user.id, like).all(),
+        env.DB.prepare("SELECT id, project_id, name, size, updated_at FROM files WHERE user_id = ? AND name LIKE ? ESCAPE '\\' ORDER BY updated_at DESC LIMIT 15").bind(user.id, like).all(),
       ]);
       return json({
         conversations: convRows.results || [],
@@ -1869,15 +1885,18 @@ async function routeApi(request, env, ctx = null) {
       const systemPrompt = await buildSystemPrompt(env, project, userSettings);
       const dailyLimit = getDailyServerLimit(env, user);
       const usedToday = Number.isFinite(dailyLimit) ? await countTodayServerRequests(env, user.id) : 0;
-      const allowServer = (isOwnerOrAdmin(user) || env.PUBLIC_SERVER_KEYS !== 'false') && usedToday < dailyLimit;
+      const serverAllowedGlobal = isOwnerOrAdmin(user) || env.PUBLIC_SERVER_KEYS !== 'false';
+      let remainingServer = Number.isFinite(dailyLimit) ? Math.max(0, dailyLimit - usedToday) : Infinity;
 
       const results = await Promise.all(targets.map(async t => {
         const prov = t.provider;
         const mod = t.model;
         const started = Date.now();
         if (!VALID_PROVIDERS.has(prov) || !mod) return { provider: prov, model: mod, error: 'Invalid model.' };
-        const creds = getCredentialOptions(env, prov, { byokKeys, vaultEntries, allowServerKeys: allowServer });
-        if (!creds.length) return { provider: prov, model: mod, error: `${PROVIDER_LABELS[prov] || prov} has no API key configured.` };
+        const canUseServer = serverAllowedGlobal && remainingServer > 0;
+        const creds = getCredentialOptions(env, prov, { byokKeys, vaultEntries, allowServerKeys: canUseServer });
+        if (!creds.length) return { provider: prov, model: mod, error: `${PROVIDER_LABELS[prov] || prov} has no API key configured or daily shared quota reached.` };
+        if (creds[0].source === 'server' && Number.isFinite(remainingServer)) remainingServer -= 1;
         try {
           const out = await executeProviderCall(env, { provider: prov, model: mod, key: creds[0].key, custom: creds[0].custom || null }, 'auto', systemPrompt, [{ role: 'user', content: prompt }], [], { stream: false });
           await recordUsageEvent(env, { userId: user.id, provider: prov, model: mod, feature: 'compare', keySource: creds[0].source, status: 'ok', latencyMs: Date.now() - started });
@@ -2058,9 +2077,17 @@ async function routeApi(request, env, ctx = null) {
       if (!transcript) return json({ error: 'No messages found in this chat.' }, 400);
 
       const vaultEntries = await listVaultEntries(env, user.id, { includeDecrypted: true });
-      const allowServer = isOwnerOrAdmin(user) || env.PUBLIC_SERVER_KEYS !== 'false';
+      const dailyLimit = getDailyServerLimit(env, user);
+      const usedToday = Number.isFinite(dailyLimit) ? await countTodayServerRequests(env, user.id) : 0;
+      const allowServer = (isOwnerOrAdmin(user) || env.PUBLIC_SERVER_KEYS !== 'false') && usedToday < dailyLimit;
       const candidates = buildChatCandidates(env, body.provider || 'groq', body.model || getDefaultChatModel('groq'), { autoFallback: true, byokKeys: headerByok, vaultEntries, allowServerKeys: allowServer, zeroCostMode: true });
-      if (!candidates.length) return json({ error: 'No AI provider available to summarize.' }, 503);
+      if (!candidates.length) {
+        return json({
+          error: !allowServer && Number.isFinite(dailyLimit) && usedToday >= dailyLimit
+            ? `Daily free shared quota reached (${dailyLimit}/day). Add your own API key to auto-fill Project Brain.`
+            : 'No AI provider available to summarize.',
+        }, 429);
+      }
 
       const prompt = `Summarize this project conversation into JSON ONLY with keys: summary (string), currentTask (string), completed (array of short strings), decisions (array of short strings), nextSteps (array of short strings). No markdown fences.\n\nCONVERSATION:\n${transcript}`;
       for (const c of candidates) {
@@ -2126,7 +2153,9 @@ async function routeApi(request, env, ctx = null) {
       if (!file) return json({ error: 'File not found.' }, 404);
       const object = await getStoredFile(env, file.r2_key);
       if (!object) return json({ error: 'Stored file is missing.' }, 404);
-      const inline = url.searchParams.get('inline') === '1' && /^image\/(png|jpeg|jpg|webp|gif)$/i.test(file.content_type || '');
+      const inline = url.searchParams.get('inline') === '1'
+        && /^image\/(png|jpeg|jpg|webp|gif)$/i.test(file.content_type || '')
+        && /\.(png|jpe?g|webp|gif)$/i.test(file.name || '');
       return new Response(object.body, {
         headers: {
           'content-type': file.content_type || 'application/octet-stream',
@@ -2233,7 +2262,10 @@ async function routeApi(request, env, ctx = null) {
       const fileId = id();
       const key = newFileKey(body.projectId, fileId, 'generated');
       const timestamp = now();
-      const contentType = body.contentType || 'text/plain; charset=utf-8';
+      const rawType = String(body.contentType || 'text/plain; charset=utf-8').replace(/[\r\n]/g, '').trim();
+      const contentType = /^(text\/(plain|markdown|html|css|javascript|csv|xml)|application\/(json|xml|javascript|sql))(\s*;\s*charset=utf-8)?$/i.test(rawType)
+        ? rawType
+        : 'text/plain; charset=utf-8';
       await putStoredFile(env, key, content, contentType);
       try {
         if (await hasMultiUserSchema(env)) {
