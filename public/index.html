@@ -216,9 +216,9 @@
         <div class="composer-zone">
           <div id="vision-route-hint" class="vision-route-hint hidden" role="status" aria-live="polite"></div>
           <div id="attachment-preview" class="attachment-preview"></div>
-          <div id="model-popover" class="model-popover hidden" role="dialog" aria-label="Model settings">
+          <div id="model-popover" class="model-popover hidden" role="dialog" aria-label="Choose provider and model">
             <div class="model-popover-head">
-              <strong class="popover-title-with-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="15" height="15" aria-hidden="true"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/><path d="M17.599 6.5a3 3 0 0 0 .399-1.375"/><path d="M6.003 5.125A3 3 0 0 0 6.401 6.5"/><path d="M3.477 10.896a4 4 0 0 1 .585-.396"/><path d="M19.938 10.5a4 4 0 0 1 .585.396"/><path d="M6 18a4 4 0 0 1-1.967-.516"/><path d="M19.967 17.484A4 4 0 0 1 18 18"/></svg><span>Model &amp; capabilities</span></strong>
+              <strong class="popover-title-with-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="15" height="15" aria-hidden="true"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/><path d="M17.599 6.5a3 3 0 0 0 .399-1.375"/><path d="M6.003 5.125A3 3 0 0 0 6.401 6.5"/><path d="M3.477 10.896a4 4 0 0 1 .585-.396"/><path d="M19.938 10.5a4 4 0 0 1 .585.396"/><path d="M6 18a4 4 0 0 1-1.967-.516"/><path d="M19.967 17.484A4 4 0 0 1 18 18"/></svg><span>Provider &amp; models</span></strong>
               <button type="button" class="mini-icon-button" id="close-model-popover" aria-label="Close model picker">×</button>
             </div>
             <div class="capability-filter" role="tablist" aria-label="Filter models by capability">
@@ -231,16 +231,16 @@
                 <label for="provider-select">PROVIDER</label>
                 <select id="provider-select"></select>
               </div>
-              <div class="select-wrap">
-                <label for="model-select">MODEL</label>
-                <select id="model-select"></select>
+              <div class="model-list-section">
+                <div class="model-list-head">
+                  <span class="model-list-label">MODELS</span>
+                  <span class="tiny muted" id="model-list-count"></span>
+                </div>
+                <input type="search" id="model-filter-input" class="model-filter-input hidden" placeholder="Filter models…" aria-label="Filter models" autocomplete="off" />
+                <div id="model-list" class="model-list" role="listbox" aria-label="Available models"></div>
               </div>
               <div id="model-cap-summary" class="model-cap-summary"></div>
-              <div class="select-wrap" id="effort-wrap">
-                <label for="effort-select">THINKING EFFORT</label>
-                <select id="effort-select"></select>
-              </div>
-              <label class="toggle-label" style="font-size:12px" title="Include paid models available on your saved API keys">
+              <label class="toggle-label" title="Include paid models available on your saved API keys">
                 <input type="checkbox" id="show-paid-models">
                 <span class="toggle"></span>
                 <span>Show paid models</span>
@@ -262,8 +262,10 @@
             </div>
           </div>
 
+          <div id="effort-popover" class="effort-popover hidden" role="listbox" aria-label="Thinking effort"></div>
+
           <form id="composer-form" class="composer">
-            <textarea id="prompt-input" rows="1" placeholder="Message your AI…  (Enter to send, Shift+Enter for new line)" aria-label="Message"></textarea>
+            <textarea id="prompt-input" rows="1" placeholder="Message your AI…" aria-label="Message"></textarea>
             <div class="composer-bottom">
               <div class="composer-tools">
                 <label class="tool-button attach-button" for="file-input" id="attach-button" title="Attach files or images">
@@ -271,20 +273,20 @@
                   <span class="tool-label" id="attach-label">Attach</span>
                 </label>
                 <input id="file-input" type="file" multiple hidden accept=".txt,.md,.markdown,.json,.csv,.tsv,.html,.htm,.css,.js,.jsx,.ts,.tsx,.mjs,.py,.java,.c,.cpp,.h,.cs,.go,.rs,.php,.rb,.sh,.sql,.yaml,.yml,.toml,.xml,.svg,.env,.log,.pdf,.docx,.png,.jpg,.jpeg,.webp,.gif" />
-                <button type="button" class="tool-button image-mode-btn" id="image-mode-btn" title="Generate an image directly" aria-pressed="false">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
-                  <span class="tool-label">Image</span>
-                </button>
-                <button type="button" class="model-picker-btn" id="model-picker-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="model-popover" title="Choose AI provider, model, and thinking effort">
+                <button type="button" class="model-picker-btn" id="model-picker-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="model-popover" title="Choose AI provider and model">
                   <span class="model-summary-dot" id="model-picker-dot"></span>
                   <span class="model-picker-text" id="model-picker-label">Select model</span>
                   <svg class="chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>
                 </button>
               </div>
               <div class="composer-right-actions">
-                <button class="tool-button voice-button" id="voice-button" type="button" title="Voice input" aria-label="Voice input">
+                <button type="button" class="effort-picker-btn hidden" id="effort-picker-btn" aria-haspopup="listbox" aria-expanded="false" aria-controls="effort-popover" title="Set thinking effort">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" width="14" height="14" aria-hidden="true"><path d="M12 3a6 6 0 0 0-3.5 10.87c.64.46 1 1.18 1 1.97V17h5v-1.16c0-.79.36-1.51 1-1.97A6 6 0 0 0 12 3Z"/><path d="M9.5 20h5"/></svg>
+                  <span class="effort-picker-text" id="effort-picker-label">Auto</span>
+                  <svg class="chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>
+                </button>
+                <button class="tool-button voice-button icon-only" id="voice-button" type="button" title="Voice input" aria-label="Voice input">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
-                  <span id="voice-label" class="tool-label">Voice</span>
                 </button>
                 <button id="send-button" class="send-button" type="submit" title="Send message" aria-label="Send message">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
@@ -292,7 +294,7 @@
               </div>
             </div>
           </form>
-          <div class="composer-footnote">AITHERIX can auto-handoff on limits or large requests (413). Attach an image to read, or use Image mode to create.</div>
+          <div class="composer-footnote">AITHERIX can auto-handoff on limits or large requests (413). Attaching an image switches to a vision-capable model automatically.</div>
         </div>
       </section>
 
@@ -432,7 +434,7 @@
       </section>
 
       <footer class="app-footer">
-        <span>© <span id="copyright-year">2026</span> Priyanshu Singh. All rights reserved.</span>
+        <span>© <span id="copyright-year">2026</span> Priyanshu Singh</span>
       </footer>
     </main>
   </div>

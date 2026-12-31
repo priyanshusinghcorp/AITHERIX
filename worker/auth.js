@@ -7,7 +7,7 @@ import {
   hashPassword, verifyPassword,
 } from './crypto.js';
 import {
-  isBrevoConfigured, sendOtpEmail, sendPasswordResetEmail, notifyAdminLoginEvent,
+  isBrevoConfigured, sendOtpEmail, sendPasswordResetEmail, notifyAdminLoginEvent, notifyUserLoginSuccess,
 } from './email.js';
 
 const SESSION_COOKIE = 'maw_session';
@@ -423,6 +423,7 @@ export async function handleAuthRoute(request, env, ctx, session) {
     const user = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(userId).first();
     await recordLoginEvent(env, { userId, email, method: 'email_signup', request, success: true });
     notifyAdminLoginEvent(env, ctx, { eventType: 'signup', user, method: 'email', userAgent: request.headers.get('User-Agent') });
+    notifyUserLoginSuccess(env, ctx, { eventType: 'signup', user, method: 'email', userAgent: request.headers.get('User-Agent') });
 
     if (isBrevoConfigured(env)) {
       const code = randomOtpCode(6);
@@ -471,6 +472,7 @@ export async function handleAuthRoute(request, env, ctx, session) {
       const created = await createSession(env, owner, request, 'password');
       await recordLoginEvent(env, { userId: owner.id, email: owner.email, method: 'password', request, success: true });
       notifyAdminLoginEvent(env, ctx, { eventType: 'login', user: owner, method: 'workspace_password', userAgent: request.headers.get('User-Agent') });
+      notifyUserLoginSuccess(env, ctx, { eventType: 'login', user: owner, method: 'workspace_password', userAgent: request.headers.get('User-Agent') });
       return json({ ok: true, authRequired: true, user: sanitizeUser(owner) }, 200, { 'set-cookie': created.cookie });
     }
 
@@ -499,6 +501,7 @@ export async function handleAuthRoute(request, env, ctx, session) {
     const created = await createSession(env, user, request, 'email');
     await recordLoginEvent(env, { userId: user.id, email: user.email, method: 'email', request, success: true });
     notifyAdminLoginEvent(env, ctx, { eventType: 'login', user, method: 'email', userAgent: request.headers.get('User-Agent') });
+    notifyUserLoginSuccess(env, ctx, { eventType: 'login', user, method: 'email', userAgent: request.headers.get('User-Agent') });
     return json({ ok: true, authRequired: true, user: sanitizeUser(user) }, 200, { 'set-cookie': created.cookie });
   }
 
@@ -578,6 +581,7 @@ export async function handleAuthRoute(request, env, ctx, session) {
     const created = await createSession(env, user, request, 'email_otp');
     await recordLoginEvent(env, { userId: user.id, email: user.email, method: 'email_otp', request, success: true });
     notifyAdminLoginEvent(env, ctx, { eventType: isNew ? 'signup' : 'login', user, method: 'email_otp', userAgent: request.headers.get('User-Agent') });
+    notifyUserLoginSuccess(env, ctx, { eventType: isNew ? 'signup' : 'login', user, method: 'email_otp', userAgent: request.headers.get('User-Agent') });
     return json({ ok: true, user: sanitizeUser(user) }, 200, { 'set-cookie': created.cookie });
   }
 
@@ -847,6 +851,7 @@ export async function handleAuthRoute(request, env, ctx, session) {
       const created = await createSession(env, user, request, provider);
       await recordLoginEvent(env, { userId: user.id, email: user.email, method: provider, request, success: true });
       notifyAdminLoginEvent(env, ctx, { eventType: isNew ? 'signup' : 'login', user, method: provider, userAgent: request.headers.get('User-Agent') });
+      notifyUserLoginSuccess(env, ctx, { eventType: isNew ? 'signup' : 'login', user, method: provider, userAgent: request.headers.get('User-Agent') });
 
       const headers = new Headers();
       headers.append('set-cookie', clearState);

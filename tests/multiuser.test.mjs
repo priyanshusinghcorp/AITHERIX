@@ -146,9 +146,11 @@ assert.equal(regB.status, 201);
 const cookieB = regB.headers.get('set-cookie').split(';')[0];
 await Promise.all(waitTasks);
 
-// Admin notification email should have fired silently via Brevo.
+// Admin notification email AND user login/welcome email should have fired silently via Brevo in IST.
 assert.ok(sentEmails.some(e => e.to[0].email === 'admin@example.com' && e.subject.includes('alice@example.com')));
 assert.ok(sentEmails.some(e => e.to[0].email === 'admin@example.com' && e.subject.includes('bob@example.com')));
+assert.ok(sentEmails.some(e => e.to[0].email === 'alice@example.com' && /Welcome to AITHERIX/i.test(e.subject) && e.textContent.includes('IST')));
+assert.ok(sentEmails.some(e => e.to[0].email === 'bob@example.com' && /Welcome to AITHERIX/i.test(e.subject) && e.htmlContent.includes('AITHERIX')));
 
 // 4. Cross-user isolation: User B cannot access User A's project or vault key.
 const projA = (await (await call('/api/projects', { method: 'POST', body: JSON.stringify({ name: 'Alice Secret' }) }, cookieA)).json()).project;
@@ -220,6 +222,24 @@ assert.equal((await call('/api/auth/password/change', {
 }, cookieA)).status, 200);
 assert.equal((await call('/api/projects', {}, cookieA2)).status, 401, 'Other session must be revoked after password change.');
 assert.equal((await call('/api/projects', {}, cookieA)).status, 200, 'Current session stays active.');
+
+// 11. Users with their own API key have NO chat limit even after exhausting the daily shared quota.
+env.DAILY_SERVER_CHAT_LIMIT = '1';
+const projB = (await (await call('/api/projects', { method: 'POST', body: JSON.stringify({ name: 'Bob Project' }) }, cookieB)).json()).project;
+const bobUser = await DB.prepare("SELECT id FROM users WHERE email=?").bind('bob@example.com').first();
+await DB.prepare("INSERT INTO usage_events (id, user_id, provider, model, feature, key_source, status, latency_ms, created_at) VALUES (?, ?, 'gemini', 'gemini-3.5-flash-lite', 'chat', 'server', 'ok', 10, ?)").bind('u-limit-1', bobUser.id, new Date().toISOString()).run();
+const blockedShared = await call('/api/chat', {
+  method: 'POST',
+  body: JSON.stringify({ projectId: projB.id, text: 'Hello', provider: 'gemini', model: 'gemini-3.5-flash-lite', autoFallback: false }),
+}, cookieB);
+assert.equal(blockedShared.status, 401, 'Shared server key should stop at daily limit.');
+await call('/api/vault', {
+  method: 'POST',
+  body: JSON.stringify({ provider: 'gemini', label: 'Bob Key', apiKey: 'AIzaBobOwnKey1234', defaultModel: 'gemini-3.5-flash-lite' }),
+}, cookieB);
+const usageB = await (await call('/api/usage', {}, cookieB)).json();
+assert.equal(usageB.hasOwnKeys, true);
+assert.equal(usageB.unlimitedWithOwnKeys, true);
 
 globalThis.fetch = originalFetch;
 DB.sqlite.close();

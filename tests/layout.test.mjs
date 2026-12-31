@@ -40,4 +40,13 @@ assert.match(app, /data-label=/, 'Markdown table cells must include data-label f
 assert.match(worker, /getMaxTokens\(/, 'Per-model max_tokens adjustment must exist.');
 assert.match(worker, /handleChatRequest\(/, 'chat and streamChat must share one unified handler.');
 
+// Mobile drawer must stack above composer/popovers, and model popover must use one scroll area without overlapping controls.
+const sidebarZ = Number((css.match(/\.sidebar\s*\{[^}]*z-index:\s*(\d+)/s) || [])[1] || 0);
+const composerZ = Number((css.match(/\.composer-zone\s*\{[^}]*z-index:\s*(\d+)/s) || [])[1] || 0);
+const popoverZ = Number((css.match(/\.model-popover\s*\{[^}]*z-index:\s*(\d+)/s) || [])[1] || 0);
+assert.ok(sidebarZ > composerZ, `Mobile sidebar z-index (${sidebarZ}) must exceed composer-zone (${composerZ}).`);
+assert.ok(sidebarZ > popoverZ, `Mobile sidebar z-index (${sidebarZ}) must exceed model-popover (${popoverZ}).`);
+assert.match(css, /\.model-popover-body\s*>\s*\.toggle-label[\s\S]*?flex-shrink:\s*0/, 'Model popover controls must not shrink/overlap.');
+assert.match(css, /\.model-list-section\s*\{[^}]*min-height:\s*0/s, 'Model list section must allow clean single-scroll layout.');
+
 console.log('Layout and stop-flow checks passed: responsive breakpoints, safe areas, mobile navigation, card tables, fallback banners, BYOK keys, and confirmed save polling.');

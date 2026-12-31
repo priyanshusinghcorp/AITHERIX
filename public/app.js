@@ -80,6 +80,7 @@ const state = {
   health: null, providers: [],
   projects: [], activeProject: null, conversations: [], activeConversation: null, messages: [],
   models: [], selectedProvider: 'groq', selectedModel: 'openai/gpt-oss-120b', effort: 'auto',
+  modelFilter: '',
   autoFallback: true, showPaidModels: false, zeroCostMode: true,
   view: 'chat', files: [], activeFile: null, fileContent: '', fileDirty: false,
   fileSearch: '', memory: { summary: '', currentTask: '', completed: [], decisions: [], nextSteps: [] },
@@ -639,6 +640,51 @@ function renderModelCapSummary() {
   host.innerHTML = badges.join('');
 }
 
+async function ensureVisionModelForAttachment() {
+  const hasImage = state.attached.some(a => a.dataUrl && /^image\/(png|jpeg|jpg|webp|gif)$/i.test(String(a.type || '')));
+  if (!hasImage) return;
+  const active = currentModel();
+  if (active?.capabilities?.vision) return;
+
+  const previousName = active?.name || state.selectedModel || 'Current model';
+  // Prefer a vision-capable model on the currently selected provider first.
+  const sameProviderVision = state.models.find(m => m.capabilities?.vision && m.kind !== 'image');
+  if (sameProviderVision) {
+    state.selectedModel = sameProviderVision.id;
+    renderModelSelectOptions();
+    renderEfforts();
+    updateModelPickerLabel();
+    saveModelPrefs();
+    toast(`Switched from ${previousName} to ${sameProviderVision.name || sameProviderVision.id} to read your image.`);
+    return;
+  }
+
+  // Otherwise switch to the first configured provider that offers a vision model.
+  const order = ['gemini', 'groq', 'openrouter', 'cloudflare'].filter(p => p !== state.selectedProvider);
+  for (const pid of order) {
+    if (!state.providers.some(p => p.id === pid && p.configured)) continue;
+    try {
+      const paidParam = state.showPaidModels ? '&includePaid=1' : '';
+      const data = await api(`/api/models?provider=${encodeURIComponent(pid)}${paidParam}`);
+      const list = data.models || [];
+      const visionModel = list.find(m => m.capabilities?.vision && m.kind !== 'image');
+      if (visionModel) {
+        state.selectedProvider = pid;
+        state.models = list;
+        state.selectedModel = visionModel.id;
+        const provSelect = $('#provider-select');
+        if (provSelect) provSelect.value = pid;
+        renderModelSelectOptions();
+        renderEfforts();
+        updateModelPickerLabel();
+        saveModelPrefs();
+        toast(`Switched from ${previousName} to ${providerName(pid)} · ${visionModel.name || visionModel.id} to read your image.`);
+        return;
+      }
+    } catch { /* try next provider */ }
+  }
+}
+
 function updateVisionRouteHint() {
   const host = $('#vision-route-hint');
   if (!host) return;
@@ -667,8 +713,8 @@ function setImageMode(enabled) {
   composer?.classList.toggle('image-mode-active', state.imageMode);
   if (input) {
     input.placeholder = state.imageMode
-      ? 'Describe the image to create… (e.g. a red sports car at sunset)'
-      : 'Message your AI…  (Enter to send, Shift+Enter for new line)';
+      ? 'Describe the image to create…'
+      : 'Message your AI…';
   }
 }
 
@@ -679,20 +725,46 @@ function getFilteredModels() {
 }
 
 function renderModelSelectOptions() {
-  const select = $('#model-select');
-  if (!select) return;
+  const listEl = $('#model-list');
+  if (!listEl) return;
   const filtered = getFilteredModels();
-  const list = filtered.length ? filtered : state.models;
+  const baseList = filtered.length ? filtered : state.models;
   if (filtered.length && !filtered.some(m => m.id === state.selectedModel)) {
     state.selectedModel = filtered[0].id;
   }
-  select.innerHTML = list.map(model => {
-    const tags = modelTags(model);
-    if (model.tier === 'paid') tags.push('Paid');
-    const suffix = tags.length ? ` [${tags.join(' · ')}]` : '';
-    return `<option value="${escapeHtml(model.id)}">${escapeHtml((model.name || model.id) + suffix)}</option>`;
-  }).join('');
-  select.value = state.selectedModel;
+
+  const filterInput = $('#model-filter-input');
+  if (filterInput) filterInput.classList.toggle('hidden', baseList.length < 7);
+  const q = state.modelFilter.trim().toLowerCase();
+  const visible = q
+    ? baseList.filter(m => `${m.name || ''} ${m.id || ''}`.toLowerCase().includes(q))
+    : baseList;
+
+  const countEl = $('#model-list-count');
+  if (countEl) countEl.textContent = visible.length ? `${visible.length} model${visible.length === 1 ? '' : 's'}` : '';
+
+  if (!visible.length) {
+    listEl.innerHTML = '<div class="model-list-empty">No matching models.</div>';
+  } else {
+    listEl.innerHTML = visible.map(model => {
+      const active = model.id === state.selectedModel;
+      const tags = modelTags(model);
+      if (model.tier === 'paid') tags.push('Paid');
+      const badgesHtml = tags.map(tag => {
+        const cls = tag === 'Vision' ? 'vision' : (tag === 'Image Gen' ? 'image' : (tag === 'Reasoning' ? 'reasoning' : (tag === 'Paid' ? 'paid' : '')));
+        return `<span class="model-item-badge ${cls}">${escapeHtml(tag)}</span>`;
+      }).join('');
+      const showSub = model.name && model.id && model.name !== model.id;
+      return `<button type="button" class="model-list-item${active ? ' active' : ''}" role="option" aria-selected="${active}" data-select-model="${escapeHtml(model.id)}">
+        <span class="model-item-main">
+          <span class="model-item-name">${escapeHtml(model.name || model.id)}</span>
+          ${showSub ? `<span class="model-item-id">${escapeHtml(model.id)}</span>` : ''}
+        </span>
+        <span class="model-item-meta">${badgesHtml}${active ? `<span class="model-item-check" aria-hidden="true">${ICONS.check}</span>` : ''}</span>
+      </button>`;
+    }).join('');
+  }
+
   if (!filtered.length && state.capFilter !== 'all') {
     toast(`No ${state.capFilter === 'vision' ? 'vision' : 'image-generation'} models listed for ${providerName(state.selectedProvider)}. Auto-routing will pick one for you.`, 'ok');
   }
@@ -707,24 +779,34 @@ function updateModelPickerLabel() {
   if (label) {
     const modelObj = state.models.find(m => m.id === state.selectedModel);
     const rawName = modelObj?.name || state.selectedModel || 'Select model';
-    const shortName = rawName.length > 24 ? `${rawName.slice(0, 22)}…` : rawName;
-    const effortLabels = { minimal: 'Min', low: 'Low', medium: 'Med', high: 'High', xhigh: 'XHigh', max: 'Max' };
-    const effortTag = state.effort && state.effort !== 'auto' && effortLabels[state.effort]
-      ? ` · ${effortLabels[state.effort]}`
-      : '';
+    const shortName = rawName.length > 26 ? `${rawName.slice(0, 24)}…` : rawName;
     label.textContent = configured.length
-      ? `${providerName(state.selectedProvider)} · ${shortName}${effortTag}`
+      ? `${providerName(state.selectedProvider)} · ${shortName}`
       : 'No providers';
   }
   if (dot) dot.classList.toggle('warning', configured.length === 0);
+  updateEffortPickerButton();
+}
+
+function positionModelPopover() {
+  const popover = $('#model-popover');
+  if (!popover || popover.classList.contains('hidden')) return;
+  const topbarBottom = $('.topbar')?.getBoundingClientRect().bottom || 56;
+  const composerTop = $('#composer-form')?.getBoundingClientRect().top || window.innerHeight - 110;
+  const available = Math.max(240, Math.floor(composerTop - topbarBottom - 16));
+  popover.style.maxHeight = `${Math.min(available, 540)}px`;
 }
 
 function openModelPopover() {
+  closeEffortPopover();
   const popover = $('#model-popover');
   const btn = $('#model-picker-btn');
   if (!popover || !btn) return;
   popover.classList.remove('hidden');
   btn.setAttribute('aria-expanded', 'true');
+  positionModelPopover();
+  const activeItem = popover.querySelector('.model-list-item.active');
+  if (activeItem) activeItem.scrollIntoView({ block: 'nearest' });
 }
 
 function closeModelPopover() {
@@ -740,6 +822,66 @@ function toggleModelPopover() {
   if (!popover) return;
   if (popover.classList.contains('hidden')) openModelPopover();
   else closeModelPopover();
+}
+
+const EFFORT_SHORT = { auto: 'Auto', minimal: 'Min', low: 'Low', medium: 'Med', high: 'High', xhigh: 'XHigh', max: 'Max' };
+const EFFORT_FULL = { auto: 'Auto · default', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' };
+const EFFORT_DESC = {
+  auto: 'Let the provider decide',
+  minimal: 'Fastest, lightest thinking',
+  low: 'Quick reasoning',
+  medium: 'Balanced depth and speed',
+  high: 'Deeper reasoning',
+  xhigh: 'Extended thinking',
+  max: 'Maximum reasoning effort',
+};
+
+function updateEffortPickerButton() {
+  const btn = $('#effort-picker-btn');
+  const label = $('#effort-picker-label');
+  if (!btn || !label) return;
+  const efforts = currentModel().efforts || [];
+  if (!efforts.length) {
+    btn.classList.add('hidden');
+    closeEffortPopover();
+    return;
+  }
+  btn.classList.remove('hidden');
+  label.textContent = EFFORT_SHORT[state.effort] || state.effort || 'Auto';
+}
+
+function openEffortPopover() {
+  const efforts = currentModel().efforts || [];
+  if (!efforts.length) return;
+  closeModelPopover();
+  const popover = $('#effort-popover');
+  const btn = $('#effort-picker-btn');
+  if (!popover || !btn) return;
+  popover.classList.remove('hidden');
+  btn.setAttribute('aria-expanded', 'true');
+  // Align right edge of effort popover near the effort button on the right side of the composer.
+  const zoneRect = btn.closest('.composer-zone')?.getBoundingClientRect();
+  const btnRect = btn.getBoundingClientRect();
+  if (zoneRect) {
+    const right = Math.max(0, Math.min(zoneRect.right - btnRect.right, zoneRect.width - popover.offsetWidth));
+    popover.style.left = 'auto';
+    popover.style.right = `${right}px`;
+  }
+}
+
+function closeEffortPopover() {
+  const popover = $('#effort-popover');
+  const btn = $('#effort-picker-btn');
+  if (!popover || !btn) return;
+  popover.classList.add('hidden');
+  btn.setAttribute('aria-expanded', 'false');
+}
+
+function toggleEffortPopover() {
+  const popover = $('#effort-popover');
+  if (!popover) return;
+  if (popover.classList.contains('hidden')) openEffortPopover();
+  else closeEffortPopover();
 }
 
 function renderProviderSelect() {
@@ -780,8 +922,11 @@ function loadModelPrefs() {
 }
 
 async function loadModels(provider, preserve = false, preferredModel = '') {
-  const select = $('#model-select');
-  select.innerHTML = '<option>Loading models…</option>';
+  const listEl = $('#model-list');
+  if (listEl) listEl.innerHTML = '<div class="model-list-empty">Loading models…</div>';
+  state.modelFilter = '';
+  const filterInput = $('#model-filter-input');
+  if (filterInput) filterInput.value = '';
   try {
     const paidParam = state.showPaidModels ? '&includePaid=1' : '';
     const data = await api(`/api/models?provider=${encodeURIComponent(provider)}${paidParam}`);
@@ -818,19 +963,26 @@ function currentModel() {
 
 function renderEfforts() {
   const model = currentModel();
-  const wrap = $('#effort-wrap');
+  const popover = $('#effort-popover');
   const efforts = model.efforts || [];
   if (!efforts.length) {
-    wrap.classList.add('hidden');
     state.effort = 'auto';
+    if (popover) popover.innerHTML = '';
+    updateEffortPickerButton();
     return;
   }
-  wrap.classList.remove('hidden');
-  const labels = { minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' };
   const options = ['auto', ...efforts];
   if (!options.includes(state.effort)) state.effort = model.defaultEffort || 'auto';
-  $('#effort-select').innerHTML = options.map(value => `<option value="${value}">${value === 'auto' ? 'Auto · default' : labels[value] || value}</option>`).join('');
-  $('#effort-select').value = state.effort;
+  if (popover) {
+    popover.innerHTML = `<div class="effort-popover-head">Thinking effort</div>` + options.map(value => {
+      const active = value === state.effort;
+      return `<button type="button" class="effort-option${active ? ' active' : ''}" role="option" aria-selected="${active}" data-select-effort="${escapeHtml(value)}">
+        <span><strong>${escapeHtml(EFFORT_FULL[value] || value)}</strong><small>${escapeHtml(EFFORT_DESC[value] || '')}</small></span>
+        ${active ? `<span class="model-item-check" aria-hidden="true">${ICONS.check}</span>` : ''}
+      </button>`;
+    }).join('');
+  }
+  updateEffortPickerButton();
 }
 
 function setView(view) {
@@ -846,6 +998,8 @@ function setView(view) {
 }
 
 function openMobileSidebar() {
+  closeModelPopover();
+  closeEffortPopover();
   $('#sidebar').classList.add('open');
   $('#mobile-scrim').classList.add('show');
   $('#open-sidebar').setAttribute('aria-expanded', 'true');
@@ -1573,6 +1727,9 @@ async function uploadFiles(fileList, forChat = false) {
           id: entry.id, name: file.name, type: mime, size: file.size,
           extractedText: extractedText.slice(0, 45000), dataUrl,
         });
+        if (dataUrl && /^image\/(png|jpeg|jpg|webp|gif)$/i.test(mime)) {
+          await ensureVisionModelForAttachment();
+        }
       }
       toast(`${file.name} uploaded.`);
     } catch (error) {
@@ -1870,6 +2027,9 @@ async function attachCurrentFile() {
       id: file.id, name: file.name, type: file.content_type, size: file.size,
       extractedText: extractedText.slice(0, 45000), dataUrl,
     });
+    if (dataUrl && /^image\/(png|jpeg|jpg|webp|gif)$/i.test(String(file.content_type || ''))) {
+      await ensureVisionModelForAttachment();
+    }
     renderAttachmentPreview();
     setView('chat');
     $('#prompt-input').focus();
@@ -2143,7 +2303,8 @@ function showEditProjectModal(projectId) {
 }
 
 async function showSettings(initialTab = 'keys') {
-  try { await refreshHealth(); } catch { /* render offline view */ }
+  // Open immediately using cached provider status; refresh in the background so Settings never feels sluggish.
+  const healthPromise = refreshHealth().catch(() => null);
   const isLight = (document.documentElement.getAttribute('data-theme') || 'dark') === 'light';
   const apiProviders = [
     { id: 'groq', name: 'Groq', hint: 'console.groq.com/keys · fast LLMs & Llama 4 Vision' },
@@ -2302,6 +2463,14 @@ async function showSettings(initialTab = 'keys') {
   });
 
   // Load encrypted cloud vault, models manager, security & usage asynchronously.
+  healthPromise.then(() => {
+    const cfPill = modal.querySelector('[data-byok-card="cloudflare"] .status-pill');
+    const cfServer = state.providers.find(sp => sp.id === 'cloudflare');
+    if (cfPill && cfServer) {
+      cfPill.className = `status-pill ${cfServer.serverConfigured ? 'ready' : ''}`;
+      cfPill.textContent = cfServer.serverConfigured ? 'Connected' : 'Not bound';
+    }
+  });
   loadVaultSection(modal);
   loadModelsSection(modal);
   loadSecuritySection(modal);
@@ -3077,13 +3246,18 @@ async function loadPrefsAndUsage(modal) {
     if (inst) inst.value = s.system_instructions || '';
     const host = modal.querySelector('#usage-section');
     if (host) {
+      const hasOwn = Boolean(usageRes.hasOwnKeys || state.vaultKeys.length || Object.keys(getByokPayload()).length);
       const pct = usageRes.dailyServerLimit ? Math.min(100, Math.round((usageRes.todayServerRequests / usageRes.dailyServerLimit) * 100)) : 0;
-      const limitLabel = usageRes.dailyServerLimit ? `${usageRes.todayServerRequests} / ${usageRes.dailyServerLimit} today (shared keys)` : `${usageRes.todayServerRequests} today (unlimited)`;
+      const limitLabel = !usageRes.dailyServerLimit
+        ? `${usageRes.todayServerRequests} today (unlimited)`
+        : hasOwn
+          ? `Own keys: Unlimited · Shared: ${usageRes.todayServerRequests}/${usageRes.dailyServerLimit}`
+          : `${usageRes.todayServerRequests} / ${usageRes.dailyServerLimit} today (shared keys)`;
       host.innerHTML = `<p class="settings-section-label">USAGE</p>
         <div class="security-row" style="flex-direction:column;align-items:stretch">
-          <div style="display:flex;justify-content:space-between;font-size:12px"><span>Daily shared quota</span><strong>${escapeHtml(limitLabel)}</strong></div>
+          <div style="display:flex;justify-content:space-between;font-size:12px;gap:8px;flex-wrap:wrap"><span>Chat quota</span><strong>${escapeHtml(limitLabel)}</strong></div>
           ${usageRes.dailyServerLimit ? `<div class="usage-bar"><i style="width:${pct}%"></i></div>` : ''}
-          <small class="muted">Total tracked requests: ${usageRes.totalRequests}</small>
+          <small class="muted">Own API keys are unlimited. Switching back to shared keys still enforces the daily shared quota. Today (own keys): ${usageRes.todayOwnRequests || 0} · Total: ${usageRes.totalRequests}</small>
         </div>`;
     }
   } catch { /* non-fatal */ }
@@ -3271,6 +3445,11 @@ async function init() {
       account_suspended: 'This account has been suspended.',
       invite_only: 'This workspace is currently invite-only.',
       oauth_already_linked_other: 'This provider account is already linked to a different AITHERIX user.',
+      oauth_token_failed: 'Could not exchange the sign-in code. Check the OAuth callback URL and client secret.',
+      oauth_profile_failed: 'Could not load your profile from the sign-in provider.',
+      oauth_failed: 'Sign-in failed unexpectedly. Please try again.',
+      db_not_migrated: 'Database setup is incomplete. Apply the latest D1 migrations.',
+      link_session_mismatch: 'Your session changed during account linking. Please sign in and try again.',
     };
     if (authErr) toast(messages[authErr] || 'Could not complete sign-in. Please try again.', 'error');
     if (linked) toast(`${linked === 'google' ? 'Google' : 'GitHub'} account linked.`);
@@ -3396,19 +3575,35 @@ $('#provider-select').addEventListener('change', async event => {
   await loadModels(state.selectedProvider);
   if (!state.messages.length) renderMessages();
 });
-$('#model-select').addEventListener('change', event => {
-  state.selectedModel = event.target.value;
+$('#model-filter-input')?.addEventListener('input', event => {
+  state.modelFilter = event.target.value || '';
+  renderModelSelectOptions();
+});
+$('#model-list')?.addEventListener('click', event => {
+  const item = event.target.closest('[data-select-model]');
+  if (!item) return;
+  const nextId = item.dataset.selectModel;
+  if (!nextId) return;
+  state.selectedModel = nextId;
+  renderModelSelectOptions();
   renderEfforts();
-  renderModelCapSummary();
-  updateVisionRouteHint();
   updateModelPickerLabel();
   saveModelPrefs();
   if (!state.messages.length) renderMessages();
+  closeModelPopover();
 });
-$('#effort-select').addEventListener('change', event => {
-  state.effort = event.target.value;
+$('#effort-picker-btn')?.addEventListener('click', event => {
+  event.stopPropagation();
+  toggleEffortPopover();
+});
+$('#effort-popover')?.addEventListener('click', event => {
+  const item = event.target.closest('[data-select-effort]');
+  if (!item) return;
+  state.effort = item.dataset.selectEffort || 'auto';
+  renderEfforts();
   updateModelPickerLabel();
   saveModelPrefs();
+  closeEffortPopover();
 });
 $('#show-paid-models')?.addEventListener('change', async event => {
   state.showPaidModels = event.target.checked;
@@ -3645,6 +3840,7 @@ document.addEventListener('keydown', event => {
   if (event.key === 'Escape') {
     if (!$('#image-lightbox')?.classList.contains('hidden')) { $('#image-lightbox').classList.add('hidden'); return; }
     if (!$('#modal-backdrop').classList.contains('hidden')) { modalCloseFn?.(); return; }
+    if (!$('#effort-popover')?.classList.contains('hidden')) { closeEffortPopover(); return; }
     if (!$('#model-popover')?.classList.contains('hidden')) { closeModelPopover(); return; }
     if (!$('#version-list').classList.contains('hidden')) { $('#version-list').classList.add('hidden'); return; }
     if ($('#sidebar').classList.contains('open')) { closeMobileSidebar(); return; }
@@ -3669,9 +3865,10 @@ document.addEventListener('keydown', event => {
   }
 });
 
-// Close mobile drawer automatically when resizing to desktop
+// Close mobile drawer automatically when resizing to desktop and keep open popover fitted
 window.addEventListener('resize', () => {
   if (window.innerWidth > 760 && $('#sidebar').classList.contains('open')) closeMobileSidebar();
+  positionModelPopover();
 });
 
 // Delegated click handler
@@ -3680,6 +3877,11 @@ document.addEventListener('click', async event => {
     && !event.target.closest('#model-popover')
     && !event.target.closest('#model-picker-btn')) {
     closeModelPopover();
+  }
+  if (!$('#effort-popover')?.classList.contains('hidden')
+    && !event.target.closest('#effort-popover')
+    && !event.target.closest('#effort-picker-btn')) {
+    closeEffortPopover();
   }
   const editProjectBtn = event.target.closest('[data-edit-project]');
   if (editProjectBtn) {

@@ -1092,14 +1092,18 @@ async function handleChatRequest(request, env, ctx, user, { stream = false } = {
   const rawHistory = (historyResult.results || []).reverse().map(m => ({ role: m.role, content: m.content }));
   const systemPrompt = await buildSystemPrompt(env, project, userSettings);
 
+  // If the user has exhausted their daily shared quota, strictly strip server keys from
+  // fallback and primary candidates so switching back and forth can never bypass the limit.
+  const canUseServerForThisCall = allowServerKeys && (Number.isFinite(dailyLimit) ? usedToday < dailyLimit : true);
   const candidates = buildChatCandidates(env, provider, selectedModel, {
-    autoFallback, hasImages, byokKeys, vaultEntries, customEntries, allowServerKeys, zeroCostMode,
+    autoFallback, hasImages, byokKeys, vaultEntries, customEntries,
+    allowServerKeys: canUseServerForThisCall, zeroCostMode,
   });
 
   if (!candidates.length) {
     await env.DB.prepare('DELETE FROM messages WHERE id = ?').bind(userMessageId).run();
-    const message = !allowServerKeys && usedToday >= dailyLimit && Number.isFinite(dailyLimit)
-      ? `Daily free shared quota reached (${dailyLimit}/day). Add your own API key in Settings → API Keys to keep chatting.`
+    const message = !canUseServerForThisCall && usedToday >= dailyLimit && Number.isFinite(dailyLimit)
+      ? `Daily free shared quota reached (${dailyLimit}/day). Add or select your own API key in Settings → API Keys for unlimited chat.`
       : hasImages
         ? 'No vision-capable model is configured. Add a Gemini, OpenRouter, or Groq key in Settings → API Keys.'
         : 'No AI provider is configured. Add your own API key in Settings → API Keys.';
@@ -1680,13 +1684,27 @@ async function routeApi(request, env, ctx = null) {
       requireDb(env);
       const limit = getDailyServerLimit(env, user);
       const todayServer = await countTodayServerRequests(env, user.id);
-      const byProvider = await env.DB.prepare(
-        'SELECT provider, model, key_source, COUNT(*) AS count FROM usage_events WHERE user_id = ? GROUP BY provider, model, key_source ORDER BY count DESC LIMIT 20'
-      ).bind(user.id).all();
-      const total = await env.DB.prepare('SELECT COUNT(*) AS count FROM usage_events WHERE user_id = ?').bind(user.id).first();
+      const dayStart = new Date();
+      dayStart.setUTCHours(0, 0, 0, 0);
+      const [vaultCountRow, todayOwnRow, byProvider, total] = await Promise.all([
+        (await hasMultiUserSchema(env))
+          ? env.DB.prepare('SELECT COUNT(*) AS count FROM api_key_vault WHERE user_id = ? AND enabled = 1').bind(user.id).first()
+          : Promise.resolve({ count: 0 }),
+        (await hasMultiUserSchema(env))
+          ? env.DB.prepare("SELECT COUNT(*) AS count FROM usage_events WHERE user_id = ? AND key_source = 'byok' AND status = 'ok' AND created_at >= ?").bind(user.id, dayStart.toISOString()).first()
+          : Promise.resolve({ count: 0 }),
+        env.DB.prepare(
+          'SELECT provider, model, key_source, COUNT(*) AS count FROM usage_events WHERE user_id = ? GROUP BY provider, model, key_source ORDER BY count DESC LIMIT 20'
+        ).bind(user.id).all(),
+        env.DB.prepare('SELECT COUNT(*) AS count FROM usage_events WHERE user_id = ?').bind(user.id).first(),
+      ]);
+      const hasOwnKeys = Number(vaultCountRow?.count || 0) > 0 || Object.keys(headerByok).length > 0;
       return json({
         todayServerRequests: todayServer,
+        todayOwnRequests: Number(todayOwnRow?.count || 0),
         dailyServerLimit: Number.isFinite(limit) ? limit : null,
+        hasOwnKeys,
+        unlimitedWithOwnKeys: true,
         totalRequests: Number(total?.count || 0),
         breakdown: byProvider.results || [],
       });
@@ -1837,6 +1855,7 @@ async function routeApi(request, env, ctx = null) {
       const project = await getProjectForUser(env, projectId, user);
       if (!project) return json({ error: 'Project not found.' }, 404);
 
+      const byokKeys = normalizeByokKeys(body.byokKeys || headerByok);
       const vaultEntries = await listVaultEntries(env, user.id, { includeDecrypted: true });
       const userSettings = await getUserSettings(env, user.id);
       const systemPrompt = await buildSystemPrompt(env, project, userSettings);
@@ -1849,14 +1868,14 @@ async function routeApi(request, env, ctx = null) {
         const mod = t.model;
         const started = Date.now();
         if (!VALID_PROVIDERS.has(prov) || !mod) return { provider: prov, model: mod, error: 'Invalid model.' };
-        const creds = getCredentialOptions(env, prov, { byokKeys: headerByok, vaultEntries, allowServerKeys: allowServer });
+        const creds = getCredentialOptions(env, prov, { byokKeys, vaultEntries, allowServerKeys: allowServer });
         if (!creds.length) return { provider: prov, model: mod, error: `${PROVIDER_LABELS[prov] || prov} has no API key configured.` };
         try {
           const out = await executeProviderCall(env, { provider: prov, model: mod, key: creds[0].key, custom: creds[0].custom || null }, 'auto', systemPrompt, [{ role: 'user', content: prompt }], [], { stream: false });
           await recordUsageEvent(env, { userId: user.id, provider: prov, model: mod, feature: 'compare', keySource: creds[0].source, status: 'ok', latencyMs: Date.now() - started });
-          return { provider: prov, providerName: providerLabelFor(prov, headerByok, vaultEntries), model: mod, reply: out.reply, latencyMs: Date.now() - started, keySource: creds[0].source };
+          return { provider: prov, providerName: providerLabelFor(prov, byokKeys, vaultEntries), model: mod, reply: out.reply, latencyMs: Date.now() - started, keySource: creds[0].source };
         } catch (err) {
-          return { provider: prov, providerName: providerLabelFor(prov, headerByok, vaultEntries), model: mod, error: summarizeProviderError(err), latencyMs: Date.now() - started };
+          return { provider: prov, providerName: providerLabelFor(prov, byokKeys, vaultEntries), model: mod, error: summarizeProviderError(err), latencyMs: Date.now() - started };
         }
       }));
       return json({ results });

@@ -10,10 +10,16 @@ export const DEFAULT_MODELS = {
     { id: 'qwen/qwen3.8-27b', name: 'Qwen 3.8 27B Vision', efforts: ['low', 'medium', 'high'], defaultEffort: 'medium', capabilities: { vision: true, imageGen: false, reasoning: true, code: true }, kind: 'chat', maxTokens: 2560, tier: 'free' },
   ],
   gemini: [
-    { id: 'gemini-3.5-flash-lite', name: 'Gemini 3.5 Flash-Lite', efforts: ['minimal', 'low', 'medium', 'high'], defaultEffort: 'low', capabilities: { vision: true, imageGen: false, reasoning: true, code: true }, kind: 'chat', tier: 'free' },
-    { id: 'gemini-3.6-flash', name: 'Gemini 3.6 Flash', efforts: ['minimal', 'low', 'medium', 'high'], defaultEffort: 'medium', capabilities: { vision: true, imageGen: false, reasoning: true, code: true }, kind: 'chat', tier: 'free' },
+    { id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen', efforts: ['minimal', 'low', 'medium', 'high', 'xhigh'], defaultEffort: 'medium', capabilities: { vision: true, imageGen: false, reasoning: true, code: true }, kind: 'chat', tier: 'free' },
+    { id: 'gemini-4-helium', name: 'Gemini 4 Helium', efforts: ['minimal', 'low', 'medium', 'high', 'xhigh'], defaultEffort: 'medium', capabilities: { vision: true, imageGen: false, reasoning: true, code: true }, kind: 'chat', tier: 'free' },
+    { id: 'gemini-helium', name: 'Gemini Helium', efforts: ['minimal', 'low', 'medium', 'high', 'xhigh'], defaultEffort: 'medium', capabilities: { vision: true, imageGen: false, reasoning: true, code: true }, kind: 'chat', tier: 'free' },
     { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', efforts: ['minimal', 'low', 'medium', 'high'], defaultEffort: 'medium', capabilities: { vision: true, imageGen: false, reasoning: true, code: true }, kind: 'chat', tier: 'free' },
-    { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash (Legacy)', efforts: ['low', 'medium', 'high'], defaultEffort: 'medium', capabilities: { vision: true, imageGen: false, reasoning: true, code: true }, kind: 'chat', tier: 'free' },
+    { id: 'gemini-3.6-flash', name: 'Gemini 3.6 Flash', efforts: ['minimal', 'low', 'medium', 'high'], defaultEffort: 'medium', capabilities: { vision: true, imageGen: false, reasoning: true, code: true }, kind: 'chat', tier: 'free' },
+    { id: 'gemini-3-flash-preview', name: 'Gemini 3 Flash Preview', efforts: ['minimal', 'low', 'medium', 'high'], defaultEffort: 'medium', capabilities: { vision: true, imageGen: false, reasoning: true, code: true }, kind: 'chat', tier: 'free' },
+    { id: 'gemini-3.5-flash-lite', name: 'Gemini 3.5 Flash-Lite', efforts: ['minimal', 'low', 'medium', 'high'], defaultEffort: 'low', capabilities: { vision: true, imageGen: false, reasoning: true, code: true }, kind: 'chat', tier: 'free' },
+    { id: 'gemini-3.1-flash-lite', name: 'Gemini 3.1 Flash-Lite', efforts: ['minimal', 'low', 'medium', 'high'], defaultEffort: 'low', capabilities: { vision: true, imageGen: false, reasoning: true, code: true }, kind: 'chat', tier: 'free' },
+    { id: 'gemma-4-31b-it', name: 'Gemma 4 31B IT', efforts: [], defaultEffort: 'auto', capabilities: { vision: false, imageGen: false, reasoning: false, code: true }, kind: 'chat', tier: 'free' },
+    { id: 'gemma-4-26b-a4b-it', name: 'Gemma 4 26B A4B IT', efforts: [], defaultEffort: 'auto', capabilities: { vision: false, imageGen: false, reasoning: false, code: true }, kind: 'chat', tier: 'free' },
   ],
   openrouter: [
     { id: 'openrouter/free', name: 'OpenRouter Free Router', efforts: [], defaultEffort: 'auto', capabilities: { vision: true, imageGen: false, reasoning: false, code: true }, kind: 'chat', tier: 'free' },
@@ -158,6 +164,23 @@ export function trimHistoryForBudget(messages, maxChars = 14000, maxMessages = 1
   return kept;
 }
 
+// Verified working free-tier Google AI Studio models (tested live via generateContent).
+const GEMINI_VERIFIED_FREE = new Set([
+  'gemini-4-hydrogen',
+  'gemini-4-helium',
+  'gemini-helium',
+  'gemini-3.8-flash',
+  'gemini-3.6-flash',
+  'gemini-3-flash-preview',
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
+  'gemma-4-31b-it',
+  'gemma-4-26b-a4b-it',
+]);
+
+// Models known to be deprecated (404) or have 0 free quota (429) on Google AI Studio.
+const GEMINI_EXCLUDED_FREE_RE = /(gemini-2\.5-|nano-banana|-image\b|imagen|veo|lyria|embedding|aqa|-tts\b|audio|robotics|computer-use|learnlm|text-bison|transcribe|live|omni|antigravity|carbon|neon|argon|deep-research|-pro\b|-pro-|-latest$)/i;
+
 export async function fetchLiveModels(provider, activeKey, { includePaid = false, baseUrl = '' } = {}) {
   // Gemini: send API key in x-goog-api-key header instead of URL query string (keeps traces clean).
   if (provider === 'gemini' && activeKey) {
@@ -167,23 +190,37 @@ export async function fetchLiveModels(provider, activeKey, { includePaid = false
       });
       if (response.ok) {
         const data = await response.json();
+        const order = [
+          'gemini-4-hydrogen',
+          'gemini-4-helium',
+          'gemini-helium',
+          'gemini-3.8-flash',
+          'gemini-3.6-flash',
+          'gemini-3-flash-preview',
+          'gemini-3.5-flash-lite',
+          'gemini-3.1-flash-lite',
+          'gemma-4-31b-it',
+          'gemma-4-26b-a4b-it',
+        ];
         const live = (data.models || []).filter(m => {
           const modelId = String(m.name || '').replace(/^models\//, '');
           const methods = m.supportedGenerationMethods || [];
           if (!methods.includes('generateContent')) return false;
-          if (/(embedding|veo|aqa|-tts\b|audio|robotics|computer-use|learnlm|text-bison|imagen)/i.test(modelId)) return false;
+          if (/(embedding|veo|aqa|-tts\b|audio|robotics|computer-use|learnlm|text-bison|imagen|lyria|transcribe|live)/i.test(modelId)) return false;
+          // Exclude retired 2.5 models that return 404 for new keys.
+          if (/^gemini-2\.5-(flash|flash-lite|pro)$/i.test(modelId)) return false;
           return true;
         }).map(m => {
           const modelId = String(m.name || '').replace(/^models\//, '');
-          const isImageGen = /image/i.test(modelId);
-          const isThinking = !isImageGen && /gemini-(3|4|2\.5)/i.test(modelId);
+          const isImageGen = /(image|nano-banana)/i.test(modelId);
+          const isVerifiedFree = GEMINI_VERIFIED_FREE.has(modelId);
+          const isThinking = !isImageGen && /(gemini-(3|4)|helium|hydrogen)/i.test(modelId);
           let efforts = [];
-          if (!isImageGen) {
-            if (/gemini-(3|4)/i.test(modelId)) efforts = ['minimal', 'low', 'medium', 'high'];
-            else if (/gemini-2\.5/i.test(modelId)) efforts = ['low', 'medium', 'high'];
-            if (/neon|hydrogen/i.test(modelId)) efforts.push('xhigh');
+          if (isThinking) {
+            efforts = ['minimal', 'low', 'medium', 'high'];
+            if (/(neon|hydrogen|helium)/i.test(modelId)) efforts.push('xhigh');
           }
-          const isPaidOnly = /(pro|carbon|neon|argon|image)/i.test(modelId) && !/flash/i.test(modelId);
+          const isPaidOnly = !isVerifiedFree || GEMINI_EXCLUDED_FREE_RE.test(modelId);
           return normalizeModelEntry('gemini', {
             id: modelId,
             name: m.displayName || modelId,
@@ -193,17 +230,13 @@ export async function fetchLiveModels(provider, activeKey, { includePaid = false
             tier: isPaidOnly ? 'paid' : 'free',
           });
         }).filter(m => includePaid || m.tier === 'free').sort((a, b) => {
-          const rank = m => {
-            if (m.id === 'gemini-3.5-flash-lite') return 0;
-            if (m.id === 'gemini-3.6-flash') return 1;
-            if (m.id === 'gemini-3.8-flash') return 2;
-            if (/^gemini-4/i.test(m.id)) return 3;
-            if (/^gemini-3/i.test(m.id)) return 4;
-            if (m.id === 'gemini-2.5-flash') return 5;
-            if (m.kind === 'image') return 7;
-            return 6;
-          };
-          return rank(a) - rank(b);
+          const ia = order.indexOf(a.id);
+          const ib = order.indexOf(b.id);
+          if (ia !== -1 && ib !== -1) return ia - ib;
+          if (ia !== -1) return -1;
+          if (ib !== -1) return 1;
+          if (a.tier !== b.tier) return a.tier === 'free' ? -1 : 1;
+          return a.id.localeCompare(b.id);
         });
         if (live.length) return live;
       }
