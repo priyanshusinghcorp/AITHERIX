@@ -48,5 +48,7 @@ assert.ok(sidebarZ > composerZ, `Mobile sidebar z-index (${sidebarZ}) must excee
 assert.ok(sidebarZ > popoverZ, `Mobile sidebar z-index (${sidebarZ}) must exceed model-popover (${popoverZ}).`);
 assert.match(css, /\.model-popover-body\s*>\s*\.toggle-label[\s\S]*?flex-shrink:\s*0/, 'Model popover controls must not shrink/overlap.');
 assert.match(css, /\.model-list-section\s*\{[^}]*min-height:\s*0/s, 'Model list section must allow clean single-scroll layout.');
+assert.match(css, /\.model-list\s*\{[^}]*display:\s*block/s, 'Model list must use block scrolling so the last item is never clipped.');
+assert.match(css, /\.model-list\s*\{[^}]*flex:\s*1 1 auto;[^}]*min-height:\s*0;/s, 'Model list must shrink cleanly to fit the popover without clipping.');
 
 console.log('Layout and stop-flow checks passed: responsive breakpoints, safe areas, mobile navigation, card tables, fallback banners, BYOK keys, and confirmed save polling.');

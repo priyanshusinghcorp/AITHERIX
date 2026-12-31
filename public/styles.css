@@ -2940,17 +2940,18 @@ svg { display: block; flex-shrink: 0; }
   font-size: 12.5px;
 }
 .model-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  max-height: 250px;
+  display: block;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 5px 5px 14px;
+  padding: 5px;
   border-radius: 10px;
   border: 1px solid var(--border);
   background: var(--bg-elevated);
   -webkit-overflow-scrolling: touch;
+  scroll-padding-bottom: 8px;
+}
+.model-list-item + .model-list-item {
+  margin-top: 4px;
 }
 .model-list-empty {
   padding: 16px 10px;
@@ -3148,7 +3149,6 @@ svg { display: block; flex-shrink: 0; }
   gap: 6px;
   flex: 1 1 auto;
   min-height: 0;
-  overflow: hidden;
 }
 .model-list-head,
 .model-filter-input {
@@ -3156,11 +3156,11 @@ svg { display: block; flex-shrink: 0; }
 }
 .model-list {
   flex: 1 1 auto;
-  min-height: 112px;
-  max-height: 260px;
+  min-height: 0;
+  max-height: none;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 5px;
+  padding: 5px 5px 10px;
 }
 .model-list-item {
   min-height: 44px;
@@ -3234,10 +3234,10 @@ svg { display: block; flex-shrink: 0; }
     padding: 10px 14px 12px;
   }
   .model-list {
-    min-height: 96px;
-    max-height: 220px;
+    min-height: 0;
+    max-height: none;
     overflow-y: auto;
-    padding: 5px;
+    padding: 5px 5px 10px;
   }
   .composer {
     padding: 10px 11px 9px;
