@@ -3073,12 +3073,21 @@ async function showSettings(initialTab = 'keys') {
 }
 
 async function copyHandoff() {
-  if (!state.activeProject) return;
-  const data = await api(`/api/projects/${state.activeProject.id}/handoff`);
-  const memory = data.memory ? normalizeMemory(data.memory) : state.memory;
-  const prompt = `You are continuing an existing project in AITHERIX. Read this context first and continue from the current state. Do not repeat completed work.\n\nPROJECT: ${data.project?.name || state.activeProject.name}\nDESCRIPTION: ${data.project?.description || ''}\n\nPROJECT SUMMARY:\n${memory.summary || 'Not recorded'}\n\nCURRENT TASK:\n${memory.currentTask || 'Not recorded'}\n\nCOMPLETED:\n${memory.completed.join('\n') || 'Not recorded'}\n\nIMPORTANT DECISIONS:\n${memory.decisions.join('\n') || 'Not recorded'}\n\nNEXT STEPS:\n${memory.nextSteps.join('\n') || 'Not recorded'}\n\nRECENT CONVERSATION:\n${(data.recentMessages || []).map(m => `${m.role.toUpperCase()}: ${m.content}`).join('\n\n') || 'No recent messages'}\n\nAsk for the relevant files if they are not attached. State what you understand, then continue with the next unfinished task.`;
+  let prompt;
+  if (state.activeProject && (state.authenticated || !state.authRequired)) {
+    const data = await api(`/api/projects/${state.activeProject.id}/handoff`);
+    const memory = data.memory ? normalizeMemory(data.memory) : state.memory;
+    prompt = `You are continuing an existing project in AITHERIX. Read this context first and continue from the current state. Do not repeat completed work.\n\nPROJECT: ${data.project?.name || state.activeProject.name}\nDESCRIPTION: ${data.project?.description || ''}\n\nPROJECT SUMMARY:\n${memory.summary || 'Not recorded'}\n\nCURRENT TASK:\n${memory.currentTask || 'Not recorded'}\n\nCOMPLETED:\n${memory.completed.join('\n') || 'Not recorded'}\n\nIMPORTANT DECISIONS:\n${memory.decisions.join('\n') || 'Not recorded'}\n\nNEXT STEPS:\n${memory.nextSteps.join('\n') || 'Not recorded'}\n\nRECENT CONVERSATION:\n${(data.recentMessages || []).map(m => `${m.role.toUpperCase()}: ${m.content}`).join('\n\n') || 'No recent messages'}\n\nAsk for the relevant files if they are not attached. State what you understand, then continue with the next unfinished task.`;
+  } else {
+    const recent = (state.messages || []).filter(m => m && m.content).slice(-20);
+    if (!recent.length) {
+      toast('Start a conversation first to copy context for another AI.', 'error');
+      return;
+    }
+    prompt = `You are continuing a conversation from AITHERIX. Read this context first and continue seamlessly.\n\nRECENT CONVERSATION:\n${recent.map(m => `${String(m.role || 'user').toUpperCase()}: ${m.content}`).join('\n\n')}\n\nState briefly what you understand, then continue helping.`;
+  }
   await copyToClipboard(prompt);
-  toast('Project context copied to clipboard.');
+  toast('Context copied to clipboard.');
 
   showModal(
     'Continue with another AI',
