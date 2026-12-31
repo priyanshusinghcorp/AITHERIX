@@ -7,7 +7,7 @@ import {
 } from './utils.js';
 import { encryptApiKey, decryptApiKey } from './crypto.js';
 import {
-  getAuthSession, handleAuthRoute, hasMultiUserSchema, ensureOwnerAccount,
+  getAuthSession, handleAuthRoute, hasMultiUserSchema,
   clearSessionCookie, sanitizeUser, checkRateLimit, recordRateHit,
 } from './auth.js';
 import {
@@ -1014,7 +1014,7 @@ async function handleChatRequest(request, env, ctx, user, { stream = false } = {
     || detectImageGenerationIntent(userText)
   );
 
-  // ---- Image generation branch ----
+  // Image generation branch
   if (isImageGenRequest) {
     try {
       const gen = await generateImageWithProviders(env, userText.trim(), {
@@ -1090,7 +1090,7 @@ async function handleChatRequest(request, env, ctx, user, { stream = false } = {
     }
   }
 
-  // ---- Chat / streaming branch ----
+  // Chat and streaming branch
   const historyResult = await env.DB.prepare('SELECT role, content FROM messages WHERE conversation_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 18').bind(conversation.id).all();
   const rawHistory = (historyResult.results || []).reverse().map(m => ({ role: m.role, content: m.content }));
   const systemPrompt = await buildSystemPrompt(env, project, userSettings);
@@ -1495,11 +1495,31 @@ async function handleGuestChatRequest(request, env, { stream = false } = {}) {
   const nextCount = cookieCount + 1;
   const guestCookie = setGuestCountCookie(request, nextCount);
 
+  const runCandidateWithBudget = async (candidate, useStream) => {
+    const budget = candidate.provider === 'groq' ? 10000 : 24000;
+    const trimmed = trimHistoryForBudget(history, budget, 10);
+    try {
+      return await executeProviderCall(env, candidate, effort, systemPrompt, trimmed, [], {
+        stream: useStream,
+        signal: useStream ? request.signal : null,
+      });
+    } catch (err) {
+      if (err?.status === 413) {
+        const compact = trimHistoryForBudget(history, 5500, 6);
+        return await executeProviderCall(env, candidate, 'auto', systemPrompt, compact, [], {
+          stream: useStream,
+          signal: useStream ? request.signal : null,
+        });
+      }
+      throw err;
+    }
+  };
+
   if (!stream) {
     let lastError = null;
     for (const candidate of candidates) {
       try {
-        const out = await executeProviderCall(env, candidate, effort, systemPrompt, history, [], { stream: false });
+        const out = await runCandidateWithBudget(candidate, false);
         return json({
           reply: out.reply,
           provider: candidate.provider,
@@ -1514,17 +1534,13 @@ async function handleGuestChatRequest(request, env, { stream = false } = {}) {
     return json({ error: summarizeProviderError(lastError || new Error('All providers failed.')) }, 502);
   }
 
-  // Streaming SSE response for guest chat.
-  // Pick a working upstream provider BEFORE setting the guest-count cookie so failed attempts don't burn free messages.
+  // Pick a working upstream provider before setting the guest-count cookie so failed tries don't burn free messages.
   let activeCandidate = null;
   let activePrepared = null;
   let lastInitError = null;
   for (const candidate of candidates) {
     try {
-      const prepared = await executeProviderCall(env, candidate, effort, systemPrompt, history, [], {
-        stream: true,
-        signal: request.signal,
-      });
+      const prepared = await runCandidateWithBudget(candidate, true);
       activeCandidate = candidate;
       activePrepared = prepared;
       break;
@@ -1892,6 +1908,7 @@ async function routeApi(request, env, ctx = null) {
       if (!nextName) return json({ error: 'Display name is required.' }, 400);
 
       let nextEmail = user.email;
+      let emailChanged = false;
       if (body.email !== undefined) {
         const candidateEmail = normalizeEmail(body.email);
         if (!isValidEmail(candidateEmail)) return json({ error: 'Enter a valid email address.' }, 400);
@@ -1899,6 +1916,7 @@ async function routeApi(request, env, ctx = null) {
           const existing = await env.DB.prepare('SELECT id FROM users WHERE email = ? AND id != ?').bind(candidateEmail, user.id).first();
           if (existing) return json({ error: 'That email address is already in use.' }, 409);
           nextEmail = candidateEmail;
+          emailChanged = true;
         }
       }
 
@@ -1916,9 +1934,10 @@ async function routeApi(request, env, ctx = null) {
         }
       }
 
-      await env.DB.prepare('UPDATE users SET name = ?, email = ?, avatar_url = ?, updated_at = ? WHERE id = ?')
-        .bind(nextName, nextEmail, nextAvatar, now(), user.id).run();
-      return json({ ok: true, user: sanitizeUser({ ...user, name: nextName, email: nextEmail, avatar_url: nextAvatar }) });
+      const nextVerified = emailChanged ? 0 : user.email_verified;
+      await env.DB.prepare('UPDATE users SET name = ?, email = ?, avatar_url = ?, email_verified = ?, updated_at = ? WHERE id = ?')
+        .bind(nextName, nextEmail, nextAvatar, nextVerified, now(), user.id).run();
+      return json({ ok: true, user: sanitizeUser({ ...user, name: nextName, email: nextEmail, avatar_url: nextAvatar, email_verified: nextVerified }) });
     }
 
     if (path === '/api/usage' && method === 'GET') {
@@ -2305,7 +2324,9 @@ async function routeApi(request, env, ctx = null) {
       const dailyLimit = getDailyServerLimit(env, user);
       const usedToday = Number.isFinite(dailyLimit) ? await countTodayServerRequests(env, user.id) : 0;
       const allowServer = (isOwnerOrAdmin(user) || env.PUBLIC_SERVER_KEYS !== 'false') && usedToday < dailyLimit;
-      const candidates = buildChatCandidates(env, body.provider || 'groq', body.model || getDefaultChatModel('groq'), { autoFallback: true, byokKeys: headerByok, vaultEntries, allowServerKeys: allowServer, zeroCostMode: true });
+      const reqProvider = VALID_PROVIDERS.has(body.provider) ? body.provider : 'groq';
+      const reqModel = body.model || getDefaultChatModel(reqProvider);
+      const candidates = buildChatCandidates(env, reqProvider, reqModel, { autoFallback: true, byokKeys: headerByok, vaultEntries, allowServerKeys: allowServer, zeroCostMode: true });
       if (!candidates.length) {
         return json({
           error: !allowServer && Number.isFinite(dailyLimit) && usedToday >= dailyLimit
@@ -2531,22 +2552,25 @@ async function routeApi(request, env, ctx = null) {
       const checkpoint = await env.DB.prepare('SELECT * FROM checkpoints WHERE id = ? AND project_id = ?').bind(checkpointId, projectId).first();
       if (!checkpoint) return json({ error: 'Checkpoint not found.' }, 404);
 
-      // Auto-save a safety checkpoint before restoring so newer files are never permanently lost.
-      await createProjectCheckpoint(env, projectId, user.id, `Auto-backup before restoring "${checkpoint.label}"`);
-
       let snapshot = {};
       try { snapshot = JSON.parse(checkpoint.state_json || '{}'); } catch { snapshot = {}; }
       const hasFileSnapshots = snapshot.version >= 2 && Array.isArray(snapshot.files);
+      const verifiedFiles = [];
       if (hasFileSnapshots) {
-        const savedFiles = snapshot.files;
-        const verifiedFiles = [];
-        for (const savedFile of savedFiles) {
+        for (const savedFile of snapshot.files) {
           const refKey = savedFile.snapshotKey || savedFile.r2_key;
           if (!refKey || !savedFile.id) return json({ error: 'This checkpoint has incomplete file data and cannot be restored.' }, 409);
           const object = await getStoredFile(env, refKey);
           if (!object) return json({ error: `A saved copy of ${savedFile.name || 'a project file'} is missing. No files were changed.` }, 409);
           verifiedFiles.push({ savedFile, refKey });
         }
+      }
+
+      // Save a backup only after verifying every file in the target checkpoint exists.
+      await createProjectCheckpoint(env, projectId, user.id, `Auto-backup before restoring "${checkpoint.label}"`);
+
+      if (hasFileSnapshots) {
+        const savedFiles = snapshot.files;
 
         const currentFiles = await env.DB.prepare('SELECT * FROM files WHERE project_id = ?').bind(projectId).all();
         const savedIds = new Set(savedFiles.map(f => f.id));

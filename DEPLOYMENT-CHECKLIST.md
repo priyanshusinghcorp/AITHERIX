@@ -8,6 +8,9 @@
 - [ ] Run `npm run build` and `npm test` using Node.js 22.19+
 - [ ] Deploy with `npm run deploy` (or `fnm exec --using=24.24.0 node scripts/deploy.mjs`)
 - [ ] Sign in at `https://app.aitherix.workers.dev`
-- [ ] Verify Groq OpenAI model loads by default, test chat streaming and Stop
+- [ ] Verify guest chat allows 3 free streaming messages, then opens the bottom-sheet login/signup modal
+- [ ] Verify email check switches cleanly between password (existing account) and name + password (new account)
+- [ ] Verify profile menu opens Profile (avatar/name/email editor), Settings (without duplicate Log out), and Log out
+- [ ] Verify Groq OpenAI model loads by default, test chat streaming, Stop, handoff, and mobile header (`AITHERIX`)
 - [ ] Test uploading a file and verify the progress spinner/bar appears on desktop and mobile
 - [ ] Test editing a file, version restore, and checkpoint restore

@@ -35,7 +35,7 @@ npm run db:local
 npm run dev
 ```
 
-Open `http://localhost:8787` and sign in with your `APP_PASSWORD`.
+Open `http://localhost:8787` to try guest chat (up to 3 free messages) or log in via the bottom-sheet modal (Google/GitHub OAuth, email/password, or legacy `APP_PASSWORD` if configured).
 
 ## Cloudflare deployment
 

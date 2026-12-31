@@ -105,6 +105,16 @@ globalThis.fetch = async (url, init) => {
     seenGeminiUrl = u;
     const hdrs = new Headers(init.headers);
     seenGeminiHeaderKey = hdrs.get('x-goog-api-key') || '';
+    if (u.includes('streamGenerateContent')) {
+      if (env._failGuestStream) {
+        return new Response(JSON.stringify({ error: { message: 'Temporary failure' } }), { status: 503 });
+      }
+      const sse = [
+        `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Hello ' }] } }] })}\n\n`,
+        `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: 'from guest stream!' }] } }] })}\n\n`,
+      ].join('');
+      return new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    }
     return new Response(JSON.stringify({ models: [{ name: 'models/gemini-3.5-flash-lite', displayName: 'Gemini 3.5 Flash-Lite', supportedGenerationMethods: ['generateContent'] }] }), { status: 200 });
   }
   return originalFetch(url, init);
@@ -241,6 +251,62 @@ const usageB = await (await call('/api/usage', {}, cookieB)).json();
 assert.equal(usageB.hasOwnKeys, true);
 assert.equal(usageB.unlimitedWithOwnKeys, true);
 
+// 12. check-email endpoint for email-first login/signup.
+const ceExists = await (await call('/api/auth/check-email', { method: 'POST', body: JSON.stringify({ email: 'alice@example.com' }) })).json();
+assert.equal(ceExists.exists, true);
+const ceMissing = await (await call('/api/auth/check-email', { method: 'POST', body: JSON.stringify({ email: 'nobody@example.com' }) })).json();
+assert.equal(ceMissing.exists, false);
+assert.equal((await call('/api/auth/check-email', { method: 'POST', body: JSON.stringify({ email: 'bad' }) })).status, 400);
+
+// 13. Profile update rejects SVG data URLs and resets email_verified when email changes.
+const badAvatar = await call('/api/user/profile', {
+  method: 'PATCH',
+  body: JSON.stringify({ name: 'Bob', email: 'bob@example.com', avatarUrl: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=' }),
+}, cookieB);
+assert.equal(badAvatar.status, 400, 'SVG avatar data URLs must be rejected.');
+await DB.prepare('UPDATE users SET email_verified = 1 WHERE email = ?').bind('bob@example.com').run();
+const changedProfile = await call('/api/user/profile', {
+  method: 'PATCH',
+  body: JSON.stringify({ name: 'Bobby', email: 'bobby-new@example.com', avatarUrl: '' }),
+}, cookieB);
+assert.equal(changedProfile.status, 200);
+const changedUser = (await changedProfile.json()).user;
+assert.equal(changedUser.name, 'Bobby');
+assert.equal(changedUser.email, 'bobby-new@example.com');
+assert.equal(changedUser.emailVerified, false, 'Changing email must clear email_verified.');
+
+// 14. Guest chat streaming: failed upstream does not burn a free message, then allows exactly 3 messages.
+env._failGuestStream = true;
+const failedGuest = await call('/api/guest/chat/stream', {
+  method: 'POST',
+  body: JSON.stringify({ text: 'Hi', provider: 'gemini', model: 'gemini-3.5-flash-lite', autoFallback: false }),
+});
+assert.equal(failedGuest.status, 502);
+assert.equal(failedGuest.headers.get('set-cookie'), null, 'Failed guest chat must not increment guest cookie.');
+env._failGuestStream = false;
+
+let guestCookie = '';
+for (let i = 1; i <= 3; i++) {
+  const res = await call('/api/guest/chat/stream', {
+    method: 'POST',
+    body: JSON.stringify({ text: `Guest msg ${i}`, provider: 'gemini', model: 'gemini-3.5-flash-lite', autoFallback: false }),
+  }, guestCookie);
+  assert.equal(res.status, 200, `Guest message ${i} should succeed.`);
+  const text = await res.text();
+  assert.match(text, /Hello /);
+  assert.match(text, /from guest stream!/);
+  assert.match(text, /event: done/);
+  const sc = res.headers.get('set-cookie');
+  assert.ok(sc, 'Successful guest reply must set guest cookie.');
+  guestCookie = sc.split(';')[0];
+}
+const fourthGuest = await call('/api/guest/chat/stream', {
+  method: 'POST',
+  body: JSON.stringify({ text: 'Guest msg 4', provider: 'gemini', model: 'gemini-3.5-flash-lite', autoFallback: false }),
+}, guestCookie);
+assert.equal(fourthGuest.status, 401, '4th guest message must require login.');
+assert.equal((await fourthGuest.json()).requireAuth, true);
+
 globalThis.fetch = originalFetch;
 DB.sqlite.close();
-console.log('Multi-user tests passed: Turnstile, Brevo emails, isolation, AES-GCM vault, model CRUD, Gemini header key, search, admin guard, and session revocation.');
+console.log('Multi-user tests passed: Turnstile, Brevo emails, isolation, AES-GCM vault, model CRUD, Gemini header key, search, admin guard, session revocation, email check, profile security, and guest 3-message stream.');

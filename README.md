@@ -1,23 +1,21 @@
 # AITHERIX
 
-A private multi-model AI workspace built on Cloudflare Workers. Keep your chats, project files, code, and shared notes in one place—and switch between Groq, Gemini, OpenRouter, Workers AI, or your own API keys without losing context.
+A multi-model AI workspace built on Cloudflare Workers. Keep your chats, project files, code, and shared notes in one place—and switch between Groq, Gemini, OpenRouter, Workers AI, or your own API keys without losing context.
 
 **Live app:** https://app.aitherix.workers.dev
 
 ## Features
 
-- **Multi-provider chat**: Live model lists for Groq, Google Gemini, OpenRouter, and Cloudflare Workers AI, all running through one shared streaming/chat path in the Worker.
-- **Smart fallback with reasons**: Automatically falls back on rate limits (`429`), oversized requests (`413`), auth/quota errors, or unavailable models—adjusting `max_tokens` per model for Groq and trimming history on `413`. Each reply shows which fallback answered and why the previous attempt failed.
-- **Multi-user accounts & security**: Google OAuth (PKCE), GitHub OAuth, email/password signup & login, email OTP, password reset, safe account linking, revocable D1-backed sessions, IP+email brute-force rate limiting, Cloudflare Turnstile bot protection, and strict per-user data isolation.
+- **Guest trial (3 free messages)**: New visitors land on the full welcome screen and can send up to 3 streaming messages before being prompted to log in or sign up. Failed provider attempts never burn a free message, and signed-in users land on a clean `"What's on your mind today?"` screen.
+- **Email-first bottom-sheet auth**: Slides up from the bottom over the workspace with a close button, Google/GitHub OAuth (PKCE), and an automatic email check (`POST /api/auth/check-email`) that shows the password field for existing accounts or name + password for new signups. Email OTP is used for password resets.
+- **Multi-provider chat & streaming**: Live model lists for Groq, Google Gemini, OpenRouter, and Cloudflare Workers AI, with throttled streaming, scroll preservation, and safe mid-stream Stop that persists partial replies in D1.
+- **Smart fallback with reasons**: Automatically retries on `413` in compact mode and falls back on rate limits (`429`), auth/quota errors, or unavailable models—adjusting `max_tokens` per model and trimming history for Groq free tier. Each reply shows which fallback answered and why the previous attempt failed.
 - **Encrypted cloud API key vault**: Save multiple free or paid API keys (Groq, Gemini, OpenRouter, OpenAI, DeepSeek, Mistral, Together, Fireworks, Cerebras, or custom HTTPS endpoints) encrypted with AES-256-GCM in D1. Keys are never returned to the browser.
-- **Free & paid model controls**: Updated 2026 free-tier defaults, live model lists (`x-goog-api-key` header for Gemini), zero-cost fallback mode, a paid-models toggle, and full add/modify/delete support for custom models.
-- **Workspace extras**: Multi-model side-by-side compare, Prompt Library, global search across titles/messages/files, Edit message, safe Regenerate, Auto-fill Project Brain from chat, reference-counted KV checkpoints with auto-backup on restore, and PWA manifest.
-- **Vision & image generation**: Filter models by **All**, **Read images**, or **Create images**. Attaching an image to a text-only model automatically routes to a vision-capable model (with client-side compression). Asking to generate an image creates one via FLUX.1 (or Gemini with your own key), saves it to Project Files, and opens in a lightbox.
-- **Smooth streaming & safe stop**: Throttled token streaming that avoids screen flicker on mobile, preserves scroll position, and saves partial replies cleanly in D1 when stopped mid-response.
-- **Readable mobile tables**: Markdown tables automatically switch to stacked card rows on phones, with a **Cards / Table** toggle and **Copy CSV** button.
-- **Project Brain & checkpoints**: Per-project summary, current task, completed work, decisions, and next steps shared with every model. Checkpoints snapshot both notes and files (up to 20 kept).
-- **Files & code editor**: Upload files to Workers KV with progress bars, preview images, edit code with `Tab` and `Ctrl+S`, restore previous versions (up to 20 kept), and extract text from PDF/DOCX attachments.
-- **OLED dark & crisp light themes**: True `#000000` black background for OLED screens in dark mode, clean white/grey light mode, subtle grey sidebar selections, and distinct accent colors for the Brain logo and capability badges.
+- **Account security & profile menu**: Click your profile row in the sidebar to open your avatar/name/email, **Profile** editor (image upload or HTTPS URL, name, email), **Settings**, and **Log out**. Backed by revocable D1 sessions, IP+email rate limiting, Cloudflare Turnstile, email verification reset on email changes, and strict per-user data isolation.
+- **Clean sidebar & mobile UI**: Empty workspaces show **No projects** instead of auto-creating a default project, both mobile and desktop use the same toggle-sidebar panel icon, and the mobile header displays **AITHERIX**.
+- **Vision, images & audio**: Filter models by **All**, **Read images**, or **Create images**. Image attachments auto-route to a vision-capable model (with client-side compression). Image generation uses FLUX.1 (or Gemini with your own key) and saves outputs to Project Files. Supports American English voice dictation and read-aloud TTS (tuned for iOS Safari/mobile Chrome).
+- **Workspace extras**: Side-by-side model compare, Prompt Library, global search across titles/messages/files, Edit message, safe Regenerate, cross-AI handoff (works for both signed-in projects and guest chats), Auto-fill Project Brain from chat, reference-counted KV checkpoints with pre-restore verification and auto-backup, and PWA manifest.
+- **Readable mobile tables & themes**: Markdown tables switch to stacked cards on phones (with **Cards / Table** toggle and **Copy CSV**). True OLED `#000000` dark theme and crisp light theme.
 
 ## Stack
 

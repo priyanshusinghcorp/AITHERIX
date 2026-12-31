@@ -35,6 +35,10 @@ const GUEST_COUNT_KEY = 'aitherix-guest-count-v2';
 const GUEST_MAX_MESSAGES = 3;
 const GENERAL_PROJECT_DESC = '__general__';
 
+function isGuestMode() {
+  return Boolean(state.authRequired && !state.authenticated);
+}
+
 function getGuestCount() {
   const n = Number.parseInt(localStorage.getItem(GUEST_COUNT_KEY) || '0', 10);
   return Number.isFinite(n) && n >= 0 ? n : 0;
@@ -643,7 +647,7 @@ function messageHtml(message, index, total, previousAssistant = null, isNew = fa
   const actions = role === 'user'
     ? `<div class="message-actions">
         <button type="button" data-copy-message="${escapeHtml(message.id || '')}">${ICONS.copy}<span>Copy</span></button>
-        ${!state.sending && message.id && !message.id.startsWith('pending-') ? `<button type="button" data-edit-message="${escapeHtml(message.id)}">${ICONS.edit}<span>Edit</span></button>` : ''}
+        ${!state.sending && message.id && !message.id.startsWith('pending-') && !message.id.startsWith('guest-') ? `<button type="button" data-edit-message="${escapeHtml(message.id)}">${ICONS.edit}<span>Edit</span></button>` : ''}
       </div>`
     : !message.streaming && !message.errorCard
       ? `<div class="message-actions">
@@ -1213,6 +1217,11 @@ function renderEfforts() {
 }
 
 function setView(view) {
+  if (view !== 'chat' && isGuestMode()) {
+    closeMobileSidebar();
+    showLoginScreen(`Log in or sign up to access ${view === 'files' ? 'project files' : 'Project Brain'}.`);
+    return;
+  }
   state.view = view;
   ['chat', 'files', 'memory'].forEach(name => {
     $(`#${name}-view`).classList.toggle('hidden', name !== view);
@@ -1413,7 +1422,7 @@ function restoreComposerText(text) {
   }
 }
 
-async function sendGuestMessage(text, { fromComposer = false } = {}) {
+async function sendGuestMessage(text, { fromComposer = false, skipUserPersistUi = false } = {}) {
   if (state.sending || !text.trim()) return;
   if (getGuestCount() >= GUEST_MAX_MESSAGES) {
     showLoginScreen('Log in or sign up to continue chatting.');
@@ -1444,9 +1453,11 @@ async function sendGuestMessage(text, { fromComposer = false } = {}) {
     .map(m => ({ role: m.role, content: m.content }));
 
   const pendingId = 'guest-' + Date.now();
-  const userMessage = { id: pendingId, role: 'user', content: text, attachments_json: '[]' };
-  state.messages.push(userMessage);
-  appendSingleMessageRow(userMessage, true);
+  if (!skipUserPersistUi) {
+    const userMessage = { id: pendingId, role: 'user', content: text, attachments_json: '[]' };
+    state.messages.push(userMessage);
+    appendSingleMessageRow(userMessage, true);
+  }
 
   const assistantId = `${pendingId}-assistant`;
   const assistantMessage = {
@@ -1464,7 +1475,7 @@ async function sendGuestMessage(text, { fromComposer = false } = {}) {
 
   const updateGuestStreamBubble = () => {
     const bubble = $(`[data-message-id="${assistantId}"] .message-bubble`);
-    if (bubble) bubble.innerHTML = renderMarkdown(assistantMessage.content || '');
+    if (bubble) bubble.innerHTML = renderMarkdown(assistantMessage.content || '', assistantId);
   };
 
   try {
@@ -1554,7 +1565,15 @@ async function sendGuestMessage(text, { fromComposer = false } = {}) {
     renderMessages();
     scrollToBottom();
   } catch (err) {
-    if (err.name !== 'AbortError') {
+    if (err.name === 'AbortError') {
+      assistantMessage.streaming = false;
+      if (assistantMessage.content.trim()) {
+        assistantMessage.status = 'interrupted';
+      } else {
+        state.messages = state.messages.filter(m => m.id !== assistantId);
+      }
+      renderMessages();
+    } else {
       toast(err.message || 'Could not send message.', 'error');
       state.messages = state.messages.filter(m => m.id !== assistantId);
       renderMessages();
@@ -1573,8 +1592,8 @@ async function sendGuestMessage(text, { fromComposer = false } = {}) {
 
 async function sendMessage(text, { fromComposer = false, forceImage = false, skipUserPersistUi = false } = {}) {
   if (state.sending || !text.trim()) return;
-  if (!state.authenticated && state.authRequired) {
-    await sendGuestMessage(text, { fromComposer });
+  if (isGuestMode()) {
+    await sendGuestMessage(text, { fromComposer, skipUserPersistUi });
     return;
   }
   if (!state.activeProject) {
@@ -2082,7 +2101,14 @@ function uploadStatusLabel(item) {
 }
 
 async function uploadFiles(fileList, forChat = false) {
-  if (!state.activeProject || !fileList?.length) return;
+  if (!fileList?.length) return;
+  if (isGuestMode()) {
+    showLoginScreen('Log in or sign up to upload files and images.');
+    return;
+  }
+  if (!state.activeProject) {
+    try { await ensureActiveProject(); renderProjects(); } catch (err) { toast(err.message, 'error'); return; }
+  }
   const files = [...fileList];
   const validFiles = [];
   for (const file of files) {
@@ -2632,6 +2658,11 @@ function promptModal(title, description, label, defaultValue = '', placeholder =
 }
 
 function showProjectModal() {
+  if (isGuestMode()) {
+    closeMobileSidebar();
+    showLoginScreen('Log in or sign up to create projects.');
+    return;
+  }
   showModal(
     'Create a project',
     'Keep files, conversations and Project Brain memory separate for each project.',
@@ -2688,7 +2719,7 @@ function showEditProjectModal(projectId) {
       toast('Project updated.');
     },
     {
-      leftAction: state.projects.length > 1 ? {
+      leftAction: {
         label: 'Delete project',
         onClick: async () => {
           const ok = await confirmModal('Delete project?', `Permanently delete "${project.name}" along with all its chats, files, versions and checkpoints?`, 'Delete project', true);
@@ -2696,19 +2727,24 @@ function showEditProjectModal(projectId) {
           await api(`/api/projects/${project.id}`, { method: 'DELETE' });
           state.projects = state.projects.filter(p => p.id !== project.id);
           if (state.activeProject?.id === project.id) {
-            state.activeProject = state.projects[0] || null;
+            state.activeProject = state.projects.find(p => !isHiddenProject(p)) || state.projects[0] || null;
             state.activeConversation = null;
             resetEditor();
           }
           await loadProjects();
           toast('Project deleted.');
         },
-      } : null,
+      },
     }
   );
 }
 
 async function showSettings(initialTab = 'keys') {
+  if (isGuestMode()) {
+    closeMobileSidebar();
+    showLoginScreen('Log in or sign up to manage API keys and settings.');
+    return;
+  }
   // Open immediately using cached provider status; refresh in the background so Settings never feels sluggish.
   const healthPromise = refreshHealth().catch(() => null);
   const isLight = (document.documentElement.getAttribute('data-theme') || 'dark') === 'light';
@@ -3205,9 +3241,11 @@ function toggleReadAloud(messageId) {
       state.speakingMessageId = null;
       updateReadAloudButtons();
     };
+    try { speechSynthesis.resume(); } catch { /* ignore */ }
     speechSynthesis.speak(utterance);
   };
-  speakChunk(0);
+  // Short delay after cancel() avoids dropped utterances on iOS Safari and mobile Chrome.
+  setTimeout(() => { if (state.ttsRunId === runId) speakChunk(0); }, 60);
 }
 
 async function guardNotSending() {
@@ -3887,6 +3925,11 @@ async function loadPrefsAndUsage(modal) {
 }
 
 async function showPromptsModal() {
+  if (isGuestMode()) {
+    closeMobileSidebar();
+    showLoginScreen('Log in or sign up to use the Prompt Library.');
+    return;
+  }
   const render = async () => {
     const data = await api('/api/prompts');
     const items = data.prompts || [];
@@ -3951,6 +3994,11 @@ async function showPromptsModal() {
 }
 
 async function showGlobalSearchModal() {
+  if (isGuestMode()) {
+    closeMobileSidebar();
+    showLoginScreen('Log in or sign up to search your chats and files.');
+    return;
+  }
   showModal(
     'Search workspace',
     'Search across chat titles, message contents, and project files.',
@@ -4005,8 +4053,15 @@ async function showGlobalSearchModal() {
 }
 
 async function showCompareModal() {
+  if (isGuestMode()) {
+    showLoginScreen('Log in or sign up to compare models side by side.');
+    return;
+  }
   const ready = state.providers.filter(p => p.configured);
   if (!ready.length) { toast('Configure at least one provider first.', 'error'); return; }
+  if (!state.activeProject) {
+    try { await ensureActiveProject(); renderProjects(); } catch (err) { toast(err.message, 'error'); return; }
+  }
   const opts = ready.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join('');
   showModal(
     'Compare models',
@@ -4088,7 +4143,6 @@ async function init() {
     $('#toggle-password').setAttribute('aria-label', showing ? 'Show password' : 'Hide password');
   });
 
-  $$('.auth-tab').forEach(tab => tab.addEventListener('click', () => setAuthMode(tab.dataset.authMode)));
   $('#close-login-screen')?.addEventListener('click', closeLoginScreen);
   $('#login-screen')?.addEventListener('click', e => {
     if (e.target === $('#login-screen')) closeLoginScreen();
@@ -4815,12 +4869,14 @@ document.addEventListener('click', async event => {
         // Keep the old turn intact until the new reply succeeds, then remove the replaced pair.
         await sendMessage(prompt, { skipUserPersistUi: true });
         const lastMsg = state.messages[state.messages.length - 1];
-        if (lastMsg?.role === 'assistant' && !lastMsg.errorCard && state.activeConversation?.id) {
-          if (targetId && !targetId.startsWith('pending-')) {
-            try { await api(`/api/conversations/${state.activeConversation.id}/messages/${targetId}`, { method: 'DELETE' }); } catch { /* ignore */ }
-          }
-          if (prevUser.id && !prevUser.id.startsWith('pending-')) {
-            try { await api(`/api/conversations/${state.activeConversation.id}/messages/${prevUser.id}`, { method: 'DELETE' }); } catch { /* ignore */ }
+        if (lastMsg?.role === 'assistant' && !lastMsg.errorCard) {
+          if (state.activeConversation?.id) {
+            if (targetId && !targetId.startsWith('pending-') && !targetId.startsWith('guest-')) {
+              try { await api(`/api/conversations/${state.activeConversation.id}/messages/${targetId}`, { method: 'DELETE' }); } catch { /* ignore */ }
+            }
+            if (prevUser.id && !prevUser.id.startsWith('pending-') && !prevUser.id.startsWith('guest-')) {
+              try { await api(`/api/conversations/${state.activeConversation.id}/messages/${prevUser.id}`, { method: 'DELETE' }); } catch { /* ignore */ }
+            }
           }
           state.messages = state.messages.filter(m => m.id !== targetId && m.id !== prevUser.id);
           renderMessages();
