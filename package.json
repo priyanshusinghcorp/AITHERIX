@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev --port 8787",
-    "build": "node --check worker/index.js && node --check worker/auth.js && node --check worker/crypto.js && node --check worker/email.js && node --check worker/models.js && node --check worker/utils.js && node --check public/app.js",
+    "build": "node --check worker/index.js && node --check worker/auth.js && node --check worker/crypto.js && node --check worker/email.js && node --check worker/file-gen.js && node --check worker/models.js && node --check worker/utils.js && node --check public/app.js",
     "deploy": "npm run build && node scripts/deploy.mjs",
     "db:local": "wrangler d1 migrations apply maw-db --local",
     "db:remote": "wrangler d1 migrations apply maw-db --remote",

@@ -48,7 +48,7 @@
         <div id="auth-password-group" class="hidden">
           <label for="login-password" id="login-password-label">Password</label>
           <div class="password-field">
-            <input id="login-password" type="password" autocomplete="current-password" placeholder="Enter your password" />
+            <input id="login-password" type="password" autocomplete="current-password" placeholder="Enter your password" aria-describedby="login-error" />
             <button type="button" id="toggle-password" class="password-toggle" aria-label="Show password" title="Show password">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
             </button>
@@ -56,7 +56,7 @@
         </div>
         <div id="auth-code-group" class="hidden">
           <label for="login-code">6-digit code</label>
-          <input id="login-code" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="one-time-code" placeholder="000000" />
+          <input id="login-code" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="one-time-code" placeholder="000000" aria-describedby="login-error" />
         </div>
 
         <div id="turnstile-container" class="turnstile-container hidden"></div>
@@ -227,6 +227,7 @@
 
         <div class="composer-zone">
           <div id="vision-route-hint" class="vision-route-hint hidden" role="status" aria-live="polite"></div>
+          <div id="upload-status-bar" class="upload-status-bar hidden" role="status" aria-live="polite"></div>
           <div id="attachment-preview" class="attachment-preview"></div>
           <div id="model-popover" class="model-popover hidden" role="dialog" aria-label="Choose provider and model">
             <div class="model-popover-head">
@@ -297,7 +298,7 @@
                   <span class="effort-picker-text" id="effort-picker-label">Auto</span>
                   <svg class="chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>
                 </button>
-                <button class="tool-button voice-button icon-only" id="voice-button" type="button" title="Voice input" aria-label="Voice input">
+                <button class="tool-button voice-button icon-only" id="voice-button" type="button" title="Voice input" aria-label="Voice input" aria-pressed="false">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
                 </button>
                 <button id="send-button" class="send-button" type="submit" title="Send message" aria-label="Send message">

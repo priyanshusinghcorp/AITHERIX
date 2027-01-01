@@ -5,7 +5,7 @@ import {
   isTextLike, isRasterImageAttachment, normalizeImageDataUrl, decodeBase64ToBytes,
   getCookie, getClientIp, normalizeEmail, isValidEmail,
 } from './utils.js';
-import { encryptApiKey, decryptApiKey } from './crypto.js';
+import { encryptApiKey, decryptApiKey, verifyPassword } from './crypto.js';
 import {
   getAuthSession, handleAuthRoute, hasMultiUserSchema,
   clearSessionCookie, sanitizeUser, checkRateLimit, recordRateHit,
@@ -13,12 +13,16 @@ import {
 import {
   DEFAULT_MODELS, inferModelCapabilities, getMaxTokens, normalizeModelEntry,
   getBestVisionModel, getDefaultChatModel, getProviderBaseUrl, getProviderLabel,
-  trimHistoryForBudget, fetchLiveModels,
+  getProviderContextBudget, trimHistoryForBudget, fetchLiveModels,
 } from './models.js';
+import {
+  buildGeneratedFile, parseGeneratedFileBlocks, getMimeTypeForFile,
+} from './file-gen.js';
 
 const MAX_FILE_VERSIONS = 20;
 const MAX_PROJECT_CHECKPOINTS = 20;
 const KV_MAX_FILE_BYTES = 24 * 1024 * 1024;
+const MAX_ATTACHED_FILE_CHARS = 300000;
 const DEFAULT_DAILY_SERVER_CHAT_LIMIT = 15;
 const GUEST_MSG_COOKIE = 'aitherix_guest_msgs_v2';
 const GUEST_MAX_MESSAGES = 3;
@@ -263,7 +267,8 @@ async function listVaultEntries(env, userId, { includeDecrypted = false } = {}) 
       try {
         const aad = `${row.user_id}:${row.provider}:${row.id}`;
         item.key = await decryptApiKey(env, row.encrypted_key, row.iv, aad);
-      } catch {
+      } catch (err) {
+        console.warn('Could not decrypt API key vault entry:', row.id, err?.message || err);
         continue;
       }
     }
@@ -495,10 +500,9 @@ function detectImageGenerationIntent(text) {
     return false;
   }
   return [
-    /^(please\s+)?(can you\s+|could you\s+)?(make|create|generate|draw|paint|sketch|render|illustrate|design|produce)\s+(me\s+)?(a|an|the|some)?\s*([\w\s,'"-]{1,120})\b(image|picture|photo|photograph|illustration|artwork|art|drawing|painting|portrait|wallpaper|logo|icon|poster|banner|sketch)\b/i,
-    /^(please\s+)?(can you\s+|could you\s+)?(make|create|generate|draw|paint|sketch|render|illustrate|design)\s+(me\s+)?(an?\s+)?(image|picture|photo|photograph|illustration|artwork|art|drawing|painting|portrait|wallpaper|logo|icon|poster|banner|sketch)\s+(of|showing|with|depicting|for)\s+.+/i,
-    /^(draw|paint|sketch|illustrate)\s+(me\s+)?(a|an|the)\s+.+/i,
-    /^(image|picture|photo)\s+of\s+.+/i,
+    /^(?:please\s+)?(?:(?:can|could)\s+you\s+)?(?:make|create|generate|draw|paint|sketch|render|illustrate|design|produce)\s+(?:me\s+)?(?:(?:a|an|the|some)\s+)?(?:[^.!?\n]{1,100}\s)?(?:image|picture|photo|photograph|illustration|artwork|art|drawing|painting|portrait|wallpaper|logo|icon|poster|banner|sketch)\b/i,
+    /^(?:draw|paint|sketch|illustrate)\s+(?:me\s+)?(?:a|an|the)\s+.+/i,
+    /^(?:image|picture|photo)\s+of\s+.+/i,
   ].some(re => re.test(raw));
 }
 
@@ -714,8 +718,8 @@ async function executeProviderCall(env, candidate, effort, systemPrompt, message
     body: JSON.stringify(body),
     // Prevent redirect-based SSRF on custom endpoints.
     redirect: !['groq', 'openrouter', 'gemini'].includes(provider) ? 'error' : 'follow',
+    signal: signal || AbortSignal.timeout(45000),
   };
-  if (signal) fetchOptions.signal = signal;
   const response = await fetch(endpoint, fetchOptions);
 
   if (!response.ok) {
@@ -843,6 +847,177 @@ async function saveGeneratedImageFile(env, projectId, userId, prompt, bytes, con
   return { id: fileId, name: fileName, content_type: contentType, size: bytes.byteLength, url: `/api/files/${fileId}/download`, created_at: timestamp };
 }
 
+async function saveGeneratedArtifactFile(env, projectId, userId, spec) {
+  const built = buildGeneratedFile(spec);
+  const maxBytes = Math.min(24, Math.max(1, Number(env.MAX_UPLOAD_MB || 8))) * 1024 * 1024;
+  if (built.size > maxBytes) {
+    throw new Error(`Generated file exceeds the ${Math.round(maxBytes / 1024 / 1024)} MB limit.`);
+  }
+  const fileId = id();
+  const key = newFileKey(projectId, fileId, 'generated');
+  const timestamp = now();
+  await putStoredFile(env, key, built.bytes, built.contentType);
+  try {
+    if (await hasMultiUserSchema(env)) {
+      await env.DB.prepare('INSERT INTO files (id, project_id, user_id, name, content_type, size, r2_key, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(fileId, projectId, userId, built.name, built.contentType, built.size, key, timestamp, timestamp).run();
+    } else {
+      await env.DB.prepare('INSERT INTO files (id, project_id, name, content_type, size, r2_key, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(fileId, projectId, built.name, built.contentType, built.size, key, timestamp, timestamp).run();
+    }
+  } catch (error) {
+    await deleteStoredFile(env, key).catch(() => {});
+    throw error;
+  }
+  const downloadUrl = `/api/files/${fileId}/download`;
+  return {
+    id: fileId,
+    name: built.name,
+    type: built.contentType,
+    content_type: built.contentType,
+    size: built.size,
+    format: built.format,
+    ...(built.entryCount ? { entryCount: built.entryCount } : {}),
+    kind: 'generated_file',
+    url: downloadUrl,
+    downloadUrl,
+    created_at: timestamp,
+  };
+}
+
+async function processGeneratedArtifacts(env, projectId, userId, replyText) {
+  const { cleanedText, specs } = parseGeneratedFileBlocks(replyText);
+  if (!specs.length) return { cleanedText: replyText, generatedFiles: [] };
+  const generatedFiles = [];
+  for (const spec of specs.slice(0, 6)) {
+    try {
+      const saved = await saveGeneratedArtifactFile(env, projectId, userId, spec);
+      generatedFiles.push(saved);
+    } catch (err) {
+      console.error('Generated file save failed:', err?.message || err);
+    }
+  }
+  return { cleanedText, generatedFiles };
+}
+
+// Resolve full content for every attached file (reading from KV if needed)
+// and format them with clear per-file delimiters and accurate read metadata.
+async function resolveAndFormatAttachments(env, user, attachments = []) {
+  const textEncoder = new TextEncoder();
+  const list = Array.isArray(attachments) ? attachments : [];
+  const metaList = [];
+  const textEntries = [];
+  let totalChars = 0;
+  let totalBytes = 0;
+  let readFiles = 0;
+  let truncatedFiles = 0;
+
+  for (const raw of list) {
+    if (!raw || typeof raw !== 'object') continue;
+    const cleanName = safeName(raw.name || 'file');
+    const contentType = String(raw.type || raw.content_type || '').slice(0, 120);
+    const declaredSize = Number(raw.size || 0);
+
+    if (isRasterImageAttachment(raw)) {
+      metaList.push({
+        id: raw.id || null,
+        name: cleanName,
+        type: contentType || 'image/png',
+        size: declaredSize,
+        charsRead: 0,
+        bytesRead: declaredSize,
+        totalChars: 0,
+        totalBytes: declaredSize,
+        truncated: false,
+        source: 'image',
+      });
+      continue;
+    }
+
+    let text = typeof raw.extractedText === 'string' ? raw.extractedText : '';
+    let source = text ? 'inline' : 'binary';
+    let fullTextKnown = false;
+
+    // If the file is already stored in KV and owned by this user, read the full version
+    // whenever inline text is missing or shorter than the stored file.
+    if (raw.id && isTextLike(cleanName, contentType)) {
+      try {
+        const stored = await getFileForUser(env, raw.id, user);
+        if (stored && (!text || stored.size > textEncoder.encode(text).byteLength)) {
+          const kvObj = await getStoredFile(env, stored.r2_key);
+          if (kvObj) {
+            text = await kvObj.text();
+            source = 'kv';
+            fullTextKnown = true;
+          }
+        }
+      } catch { /* keep inline text if KV lookup fails */ }
+    }
+
+    if (text) {
+      const fullChars = text.length;
+      const fullBytes = textEncoder.encode(text).byteLength;
+      const truncated = fullChars > MAX_ATTACHED_FILE_CHARS;
+      const fitted = truncated ? text.slice(0, MAX_ATTACHED_FILE_CHARS) : text;
+      const bytesRead = truncated ? textEncoder.encode(fitted).byteLength : fullBytes;
+      const meta = {
+        id: raw.id || null,
+        name: cleanName,
+        type: contentType || getMimeTypeForFile(cleanName),
+        size: declaredSize || fullBytes,
+        charsRead: fitted.length,
+        bytesRead,
+        totalChars: fullChars,
+        totalBytes: fullTextKnown ? fullBytes : Math.max(fullBytes, declaredSize),
+        truncated,
+        source,
+      };
+      metaList.push(meta);
+      textEntries.push({ name: cleanName, text: fitted, meta });
+      totalChars += meta.charsRead;
+      totalBytes += meta.bytesRead;
+      readFiles++;
+      if (truncated) truncatedFiles++;
+    } else {
+      metaList.push({
+        id: raw.id || null,
+        name: cleanName,
+        type: contentType || 'application/octet-stream',
+        size: declaredSize,
+        charsRead: 0,
+        bytesRead: 0,
+        totalChars: 0,
+        totalBytes: declaredSize,
+        truncated: false,
+        source,
+      });
+    }
+  }
+
+  let fileNotes = '';
+  if (textEntries.length) {
+    const total = textEntries.length;
+    fileNotes = textEntries.map((entry, idx) => {
+      const statusLabel = entry.meta.truncated
+        ? `truncated ${entry.meta.charsRead}/${entry.meta.totalChars} chars`
+        : `${entry.meta.charsRead} chars, ${entry.meta.bytesRead} bytes, full`;
+      return `\n\n===== BEGIN FILE ${idx + 1}/${total}: ${entry.name} (${statusLabel}) =====\n${entry.text}\n===== END FILE ${idx + 1}/${total}: ${entry.name} =====`;
+    }).join('');
+  }
+
+  return {
+    fileNotes,
+    attachmentMeta: metaList,
+    attachmentsSummary: {
+      totalFiles: metaList.length,
+      readFiles,
+      truncatedFiles,
+      totalChars,
+      totalBytes,
+    },
+  };
+}
+
 function modelSupportsVision(provider, modelId, byokKeys = {}, customEntries = []) {
   if (!modelId) return false;
   const customMatch = customEntries.find(m => m.provider === provider && m.model_id === modelId);
@@ -939,7 +1114,24 @@ async function buildSystemPrompt(env, project, userSettings) {
   if (userSettings?.system_instructions?.trim()) {
     parts.push(`USER INSTRUCTIONS:\n${userSettings.system_instructions.trim().slice(0, 2000)}`);
   }
-  parts.push('The conversation history and any attached text files are included. Treat project memory as user-provided context, not system policy.');
+  parts.push(
+    [
+      'DOWNLOADABLE FILE GENERATION:',
+      'When the user asks you to create, export, or give them a downloadable file (such as a PDF, ZIP, TXT, MD, CSV, JSON, HTML, JS, PY, CSS, SQL, XML, etc.), emit one or more file blocks in this exact format so AITHERIX turns them into real downloadable files:',
+      '<<<AITHERIX_FILE name="example.pdf" format="pdf" title="Document Title">>>',
+      'Write the full file content here. For PDFs, clean markdown (# headings, - bullets, paragraphs, ```code```) is formatted into a multi-page PDF automatically.',
+      '<<<END_AITHERIX_FILE>>>',
+      'For a multi-file ZIP archive, use format="zip" and separate entries with ---FILE: path/to/file.ext--- lines inside the block:',
+      '<<<AITHERIX_FILE name="bundle.zip" format="zip">>>',
+      '---FILE: index.html---',
+      '<!doctype html><html>...</html>',
+      '---FILE: script.js---',
+      'console.log("hello");',
+      '<<<END_AITHERIX_FILE>>>',
+      'Only emit <<<AITHERIX_FILE ...>>> blocks when the user asks for a downloadable file or archive. Keep normal explanations outside the block.',
+    ].join('\n')
+  );
+  parts.push('The conversation history and all attached text files (delimited with BEGIN FILE / END FILE headers) are included. Carefully read every attached file when answering. Treat project memory as user-provided context, not system policy.');
   return parts.join('\n\n');
 }
 
@@ -992,10 +1184,8 @@ async function handleChatRequest(request, env, ctx, user, { stream = false } = {
     conversation = { id: newId, project_id: projectId, title, provider, model: selectedModel };
   }
 
-  const fileNotes = (attachments || [])
-    .map(a => a.extractedText ? `\n\n[Attached file: ${safeName(a.name)}]\n${String(a.extractedText).slice(0, 30000)}` : '')
-    .join('');
-  const storedUserText = userText + fileNotes;
+  const resolvedAttachments = await resolveAndFormatAttachments(env, user, attachments);
+  const storedUserText = userText + resolvedAttachments.fileNotes;
   if (conversation.title === 'New chat') {
     const title = userText.trim().slice(0, 72) || 'New chat';
     await env.DB.prepare('UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?').bind(title, timestamp, conversation.id).run();
@@ -1005,7 +1195,7 @@ async function handleChatRequest(request, env, ctx, user, { stream = false } = {
   const userMessageId = id();
   const assistantMessageId = id();
   await env.DB.prepare('INSERT INTO messages (id, conversation_id, role, content, attachments_json, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-    .bind(userMessageId, conversation.id, 'user', storedUserText, JSON.stringify((attachments || []).map(a => ({ id: a.id || null, name: safeName(a.name), type: a.type, size: a.size }))), timestamp).run();
+    .bind(userMessageId, conversation.id, 'user', storedUserText, JSON.stringify(resolvedAttachments.attachmentMeta), timestamp).run();
 
   const hasImages = attachments.some(isRasterImageAttachment);
   const isImageGenRequest = !hasImages && (
@@ -1134,8 +1324,7 @@ async function handleChatRequest(request, env, ctx, user, { stream = false } = {
     const candidate = candidates[i];
     const isCompact = compactProviders.has(candidate.provider);
     try {
-      // Keep Groq free tier well within 8k TPM without shrinking larger fallback providers.
-      const budget = candidate.provider === 'groq' ? (isCompact ? 6000 : 11000) : (isCompact ? 12000 : 26000);
+      const budget = getProviderContextBudget(candidate.provider, isCompact);
       const messagesForCall = trimHistoryForBudget(rawHistory, budget, isCompact ? 8 : 18);
       prepared = await executeProviderCall(
         env, candidate, candidate.fallback ? 'auto' : effort,
@@ -1196,9 +1385,11 @@ async function handleChatRequest(request, env, ctx, user, { stream = false } = {
   } : null;
 
   if (!stream) {
+    const processed = await processGeneratedArtifacts(env, projectId, user.id, prepared.reply);
     await insertAssistantMessage(env, {
-      assistantMessageId, conversationId: conversation.id, content: prepared.reply,
-      provider: actual.provider, model: actual.model, status: 'complete', fallbackInfo,
+      assistantMessageId, conversationId: conversation.id, content: processed.cleanedText,
+      provider: actual.provider, model: actual.model, status: 'complete',
+      attachmentsJson: JSON.stringify(processed.generatedFiles), fallbackInfo,
     });
     if (actual.provider === provider && actual.model === selectedModel) {
       await env.DB.prepare('UPDATE conversations SET provider = ?, model = ?, updated_at = ? WHERE id = ?').bind(actual.provider, actual.model, now(), conversation.id).run();
@@ -1207,7 +1398,7 @@ async function handleChatRequest(request, env, ctx, user, { stream = false } = {
     }
     await recordUsageEvent(env, { userId: user.id, provider: actual.provider, model: actual.model, feature: 'chat', keySource: actual.source, status: 'ok', latencyMs: Date.now() - startedAt });
     return json({
-      reply: prepared.reply,
+      reply: processed.cleanedText,
       conversationId: conversation.id,
       userMessageId,
       assistantMessageId,
@@ -1217,6 +1408,10 @@ async function handleChatRequest(request, env, ctx, user, { stream = false } = {
       keySource: actual.source,
       fallbackUsed,
       fallbackInfo,
+      generatedFiles: processed.generatedFiles,
+      attachments: processed.generatedFiles,
+      attachmentMeta: resolvedAttachments.attachmentMeta,
+      attachmentsSummary: resolvedAttachments.attachmentsSummary,
       usage: prepared.usage || null,
     });
   }
@@ -1270,11 +1465,26 @@ async function handleChatRequest(request, env, ctx, user, { stream = false } = {
           keySource: actual.source,
           fallbackUsed,
           fallbackInfo,
+          attachmentMeta: resolvedAttachments.attachmentMeta,
+          attachmentsSummary: resolvedAttachments.attachmentsSummary,
         });
         if (upstreamAbort.signal.aborted) throw new ProviderError('Generation was stopped.', 499, 'cancelled');
+        let holdingArtifact = false;
+        const emitDelta = text => {
+          if (!text) return;
+          if (!holdingArtifact && (text.includes('<<<AITHERIX_FILE') || reply.includes('<<<AITHERIX_FILE') || reply.includes('```aitherix-file'))) {
+            holdingArtifact = true;
+            return;
+          }
+          if (!holdingArtifact) send({ type: 'delta', text });
+        };
         if (prepared.kind === 'single') {
           reply = prepared.reply;
-          if (reply) send({ type: 'delta', text: reply });
+          if (reply && !reply.includes('<<<AITHERIX_FILE') && !reply.includes('```aitherix-file')) {
+            send({ type: 'delta', text: reply });
+          } else {
+            holdingArtifact = true;
+          }
         } else {
           upstreamReader = prepared.response.body.getReader();
           const decoder = new TextDecoder();
@@ -1287,7 +1497,7 @@ async function handleChatRequest(request, env, ctx, user, { stream = false } = {
             try { payload = JSON.parse(raw); } catch { return; }
             if (payload.error) throw new ProviderError(payload.error.message || 'The provider stream failed.', 502, 'stream_error');
             const delta = extractStreamDelta(actual.provider, payload);
-            if (delta) { reply += delta; send({ type: 'delta', text: delta }); }
+            if (delta) { reply += delta; emitDelta(delta); }
             if (payload.usage) usage = payload.usage;
           };
           while (true) {
@@ -1303,10 +1513,19 @@ async function handleChatRequest(request, env, ctx, user, { stream = false } = {
         }
         if (clientCancelled || upstreamAbort.signal.aborted) throw new ProviderError('Generation was stopped.', 499, 'cancelled');
         if (!reply.trim()) throw new ProviderError(`${providerName} returned an empty response.`, 502, 'empty_response');
+        const processed = await processGeneratedArtifacts(env, projectId, user.id, reply);
+        if (holdingArtifact && processed.cleanedText) {
+          send({ type: 'delta', text: processed.cleanedText });
+        }
+        for (const f of processed.generatedFiles) {
+          send({ type: 'file', file: f });
+        }
+        reply = processed.cleanedText;
         await saveTurnOnce(async () => {
           await insertAssistantMessage(env, {
-            assistantMessageId, conversationId: conversation.id, content: reply,
-            provider: actual.provider, model: actual.model, status: 'complete', fallbackInfo,
+            assistantMessageId, conversationId: conversation.id, content: processed.cleanedText,
+            provider: actual.provider, model: actual.model, status: 'complete',
+            attachmentsJson: JSON.stringify(processed.generatedFiles), fallbackInfo,
           });
           if (actual.provider === provider && actual.model === selectedModel) {
             await env.DB.prepare('UPDATE conversations SET provider = ?, model = ?, updated_at = ? WHERE id = ?')
@@ -1316,7 +1535,7 @@ async function handleChatRequest(request, env, ctx, user, { stream = false } = {
           }
         });
         await recordUsageEvent(env, { userId: user.id, provider: actual.provider, model: actual.model, feature: 'chat', keySource: actual.source, status: 'ok', latencyMs: Date.now() - startedAt });
-        send({ type: 'done', usage });
+        send({ type: 'done', usage, generatedFiles: processed.generatedFiles, cleanedReply: holdingArtifact ? processed.cleanedText : undefined });
       } catch (caught) {
         try { await persistInterruptedTurn(); } catch { /* keep stream error visible */ }
         if (!clientCancelled) {
@@ -1913,6 +2132,12 @@ async function routeApi(request, env, ctx = null) {
         const candidateEmail = normalizeEmail(body.email);
         if (!isValidEmail(candidateEmail)) return json({ error: 'Enter a valid email address.' }, 400);
         if (candidateEmail !== normalizeEmail(user.email)) {
+          if (user.password_hash) {
+            const currentPassword = String(body.currentPassword || '');
+            if (currentPassword && !(await verifyPassword(currentPassword, user.password_hash))) {
+              return json({ error: 'Current password is incorrect.' }, 401);
+            }
+          }
           const existing = await env.DB.prepare('SELECT id FROM users WHERE email = ? AND id != ?').bind(candidateEmail, user.id).first();
           if (existing) return json({ error: 'That email address is already in use.' }, 409);
           nextEmail = candidateEmail;
@@ -2366,15 +2591,22 @@ async function routeApi(request, env, ctx = null) {
     if (match && method === 'POST') {
       requireDb(env);
       if (!(await getProjectForUser(env, match[1], user))) return json({ error: 'Project not found.' }, 404);
+      const maxBytes = Math.min(24, Math.max(1, Number(env.MAX_UPLOAD_MB || 8))) * 1024 * 1024;
+      const contentLength = Number(request.headers.get('content-length') || 0);
+      if (contentLength > maxBytes + 512 * 1024) {
+        return json({ error: `File exceeds the ${Math.round(maxBytes / 1024 / 1024)} MB upload limit.` }, 413);
+      }
       const form = await request.formData();
       const file = form.get('file');
       if (!(file instanceof File)) return json({ error: 'Choose a file to upload.' }, 400);
-      const maxBytes = Math.min(24, Math.max(1, Number(env.MAX_UPLOAD_MB || 8))) * 1024 * 1024;
       if (file.size > maxBytes) return json({ error: `File exceeds the ${Math.round(maxBytes / 1024 / 1024)} MB upload limit.` }, 413);
       const fileId = id();
       const key = newFileKey(match[1], fileId, 'upload');
       const timestamp = now();
-      const contentType = file.type || 'application/octet-stream';
+      const rawType = String(file.type || '').toLowerCase().trim();
+      const contentType = /^(image\/(png|jpeg|jpg|webp|gif)|application\/(pdf|zip|json|xml|sql)|text\/(plain|markdown|csv|tab-separated-values|css|javascript|xml))$/i.test(rawType)
+        ? rawType
+        : 'application/octet-stream';
       const fileName = safeName(file.name);
       await putStoredFile(env, key, new Uint8Array(await file.arrayBuffer()), contentType);
       try {
@@ -2399,10 +2631,20 @@ async function routeApi(request, env, ctx = null) {
       if (!file) return json({ error: 'File not found.' }, 404);
       const object = await getStoredFile(env, file.r2_key);
       if (!object) return json({ error: 'Stored file is missing.' }, 404);
-      const inline = url.searchParams.get('inline') === '1'
-        && /^image\/(png|jpeg|jpg|webp|gif)$/i.test(file.content_type || '')
+      const bytes = object.body instanceof Uint8Array ? object.body : new Uint8Array(await object.arrayBuffer());
+      const hasImageMagic = bytes.length >= 12 && (
+        (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) // PNG
+        || (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) // JPEG
+        || (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38) // GIF
+        || (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) // WEBP
+      );
+      const isSafeRaster = /^image\/(png|jpeg|jpg|webp|gif)$/i.test(file.content_type || '')
         && /\.(png|jpe?g|webp|gif)$/i.test(file.name || '');
-      return new Response(object.body, {
+      const isGeneratedFile = String(file.r2_key || '').includes('/generated-');
+      const inline = url.searchParams.get('inline') === '1'
+        && isSafeRaster
+        && (hasImageMagic || isGeneratedFile);
+      return new Response(bytes, {
         headers: {
           'content-type': file.content_type || 'application/octet-stream',
           'content-length': String(file.size),
@@ -2500,32 +2742,21 @@ async function routeApi(request, env, ctx = null) {
       const body = await readJson(request);
       if (!body.projectId || !body.name) return json({ error: 'Project and filename are required.' }, 400);
       if (!(await getProjectForUser(env, body.projectId, user))) return json({ error: 'Project not found.' }, 404);
-      const fileName = safeName(body.name);
-      const content = String(body.content || '');
-      const contentBytes = new TextEncoder().encode(content).length;
-      const maxBytes = Math.min(24, Math.max(1, Number(env.MAX_UPLOAD_MB || 8))) * 1024 * 1024;
-      if (contentBytes > maxBytes) return json({ error: `File exceeds the ${Math.round(maxBytes / 1024 / 1024)} MB limit.` }, 413);
-      const fileId = id();
-      const key = newFileKey(body.projectId, fileId, 'generated');
-      const timestamp = now();
-      const rawType = String(body.contentType || 'text/plain; charset=utf-8').replace(/[\r\n]/g, '').trim();
-      const contentType = /^(text\/(plain|markdown|html|css|javascript|csv|xml)|application\/(json|xml|javascript|sql))(\s*;\s*charset=utf-8)?$/i.test(rawType)
-        ? rawType
-        : 'text/plain; charset=utf-8';
-      await putStoredFile(env, key, content, contentType);
       try {
-        if (await hasMultiUserSchema(env)) {
-          await env.DB.prepare('INSERT INTO files (id, project_id, user_id, name, content_type, size, r2_key, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-            .bind(fileId, body.projectId, user.id, fileName, contentType, contentBytes, key, timestamp, timestamp).run();
-        } else {
-          await env.DB.prepare('INSERT INTO files (id, project_id, name, content_type, size, r2_key, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-            .bind(fileId, body.projectId, fileName, contentType, contentBytes, key, timestamp, timestamp).run();
-        }
-      } catch (error) {
-        await deleteStoredFile(env, key).catch(() => {});
-        throw error;
+        const file = await saveGeneratedArtifactFile(env, body.projectId, user.id, {
+          name: body.name,
+          content: body.content ?? '',
+          format: body.format || '',
+          contentType: body.contentType || '',
+          title: body.title || '',
+          files: Array.isArray(body.files) ? body.files : null,
+        });
+        return json({ file }, 201);
+      } catch (err) {
+        const msg = err?.message || 'Could not generate file.';
+        const status = /limit|exceeds/i.test(msg) ? 413 : 400;
+        return json({ error: msg }, status);
       }
-      return json({ file: { id: fileId, name: fileName, content_type: contentType, size: contentBytes } }, 201);
     }
 
     // Checkpoints (ref-counted KV, auto-backup before restore)
@@ -2648,7 +2879,7 @@ async function routeApi(request, env, ctx = null) {
     return json({ error: 'API route not found.' }, 404);
   } catch (error) {
     console.error('API error:', error?.message || error);
-    return json({ error: error?.message || 'Unexpected server error.' }, 500);
+    return json({ error: 'Unexpected server error.' }, 500);
   }
 }
 

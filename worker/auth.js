@@ -69,7 +69,9 @@ export async function checkRateLimit(env, bucketKey, maxFailures = LOGIN_MAX_FAI
   if (!env.DB) throw new Error('The D1 database is not available for rate limiting.');
   const keyHash = await sha256Base64(bucketKey);
   const row = await env.DB.prepare('SELECT failures, window_started_at, blocked_until FROM login_rate_limits WHERE key_hash = ?').bind(keyHash).first();
-  await env.DB.prepare('DELETE FROM login_rate_limits WHERE updated_at < ?').bind(Date.now() - 24 * 60 * 60 * 1000).run();
+  if (Math.random() < 0.05) {
+    await env.DB.prepare('DELETE FROM login_rate_limits WHERE updated_at < ?').bind(Date.now() - 24 * 60 * 60 * 1000).run().catch(() => {});
+  }
   const currentTime = Date.now();
   if (!row) return { keyHash, blocked: false, failures: 0 };
   if (Number(row.blocked_until || 0) > currentTime) return { keyHash, blocked: true, failures: Number(row.failures || 0) };
@@ -161,19 +163,22 @@ async function recordLoginEvent(env, { userId = null, email = '', method, reques
 }
 
 // Check if multi-user schema exists on this DB (keeps older minimal test DBs working cleanly).
+// Only cache true so a transient D1 error never permanently disables auth on an isolate.
 const dbHasUsersTable = new WeakMap();
 export async function hasMultiUserSchema(env) {
   if (!env.DB) return false;
-  if (dbHasUsersTable.has(env.DB)) return dbHasUsersTable.get(env.DB);
-  let found = false;
+  if (dbHasUsersTable.get(env.DB) === true) return true;
   try {
     const row = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='users'").bind().first();
-    found = Boolean(row);
-  } catch {
-    found = false;
+    if (row) {
+      dbHasUsersTable.set(env.DB, true);
+      return true;
+    }
+    return false;
+  } catch (err) {
+    console.error('hasMultiUserSchema check failed:', err?.message || err);
+    throw err;
   }
-  dbHasUsersTable.set(env.DB, found);
-  return found;
 }
 
 // Ensure the owner user row exists and owns any legacy rows with NULL user_id.
@@ -248,15 +253,23 @@ export async function createSession(env, user, request, authMethod = 'password')
 
 export async function getAuthSession(request, env) {
   const token = getCookie(request, SESSION_COOKIE);
+  let multiUser = false;
+  try {
+    multiUser = await hasMultiUserSchema(env);
+  } catch {
+    // Fail closed if the database cannot verify schema state.
+    return null;
+  }
+
   if (!token) {
-    if (!env.APP_PASSWORD && !(await hasMultiUserSchema(env))) {
+    if (!env.APP_PASSWORD && !multiUser) {
       return { authenticated: true, user: { id: 'local', email: 'local@aitherix.local', name: 'Local', role: 'owner' }, sessionId: 'local' };
     }
     return null;
   }
 
   // New D1-backed revocable session token.
-  if (token.startsWith('s_') && (await hasMultiUserSchema(env))) {
+  if (token.startsWith('s_') && multiUser) {
     const raw = token.slice(2);
     const tokenHash = await sha256Base64(raw);
     const row = await env.DB.prepare(`
@@ -420,22 +433,22 @@ export async function handleAuthRoute(request, env, ctx, session) {
       return json({ error: 'An account with this email already exists. Sign in instead.' }, 409);
     }
 
-    // First registered user becomes owner if no owner exists yet and OWNER_EMAIL matches (or unset).
-    const ownerExists = await env.DB.prepare("SELECT id FROM users WHERE role = 'owner' LIMIT 1").bind().first();
-    const isOwner = !ownerExists && (!env.OWNER_EMAIL || normalizeEmail(env.OWNER_EMAIL) === email);
     const userId = id();
     const timestamp = now();
     const passwordHash = await hashPassword(password);
-    const role = isOwner ? 'owner' : 'user';
     const verified = isBrevoConfigured(env) ? 0 : 1;
+    const ownerEmail = env.OWNER_EMAIL ? normalizeEmail(env.OWNER_EMAIL) : '';
+    const roleExpr = ownerEmail
+      ? "CASE WHEN ? = ? AND NOT EXISTS(SELECT 1 FROM users WHERE role = 'owner') THEN 'owner' ELSE 'user' END"
+      : "CASE WHEN NOT EXISTS(SELECT 1 FROM users WHERE role = 'owner') THEN 'owner' ELSE 'user' END";
+    const roleBinds = ownerEmail ? [email, ownerEmail] : [];
 
     await env.DB.prepare(
-      'INSERT INTO users (id, email, name, password_hash, role, email_verified, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-    ).bind(userId, email, name || email.split('@')[0], passwordHash, role, verified, 'active', timestamp, timestamp).run();
-
-    if (isOwner) await claimLegacyRowsForUser(env, userId);
+      `INSERT INTO users (id, email, name, password_hash, role, email_verified, status, created_at, updated_at) VALUES (?, ?, ?, ?, ${roleExpr}, ?, ?, ?, ?)`
+    ).bind(userId, email, name || email.split('@')[0], passwordHash, ...roleBinds, verified, 'active', timestamp, timestamp).run();
 
     const user = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(userId).first();
+    if (user?.role === 'owner') await claimLegacyRowsForUser(env, userId);
     await recordLoginEvent(env, { userId, email, method: 'email_signup', request, success: true });
     notifyAdminLoginEvent(env, ctx, { eventType: 'signup', user, method: 'email', userAgent: request.headers.get('User-Agent') });
     notifyUserLoginSuccess(env, ctx, { eventType: 'signup', user, method: 'email', userAgent: request.headers.get('User-Agent') });
@@ -536,9 +549,16 @@ export async function handleAuthRoute(request, env, ctx, session) {
     if (!isEmailAllowedByEnv(env, email)) return json({ error: 'This workspace is currently invite-only.' }, 403);
 
     const limitKey = `otp:${getClientIp(request)}:${email}`;
-    const limit = await checkRateLimit(env, limitKey, REQUEST_MAX_ATTEMPTS, REQUEST_LIMIT_WINDOW_MS);
-    if (limit.blocked) return json({ error: 'Too many OTP requests. Please wait 10 minutes.' }, 429);
-    await recordRateHit(env, limit.keyHash, REQUEST_MAX_ATTEMPTS, REQUEST_LIMIT_WINDOW_MS);
+    const emailLimitKey = `otp:email:${email}`;
+    const [limit, emailLimit] = await Promise.all([
+      checkRateLimit(env, limitKey, REQUEST_MAX_ATTEMPTS, REQUEST_LIMIT_WINDOW_MS),
+      checkRateLimit(env, emailLimitKey, REQUEST_MAX_ATTEMPTS * 2, REQUEST_LIMIT_WINDOW_MS),
+    ]);
+    if (limit.blocked || emailLimit.blocked) return json({ error: 'Too many OTP requests. Please wait 10 minutes.' }, 429);
+    await Promise.all([
+      recordRateHit(env, limit.keyHash, REQUEST_MAX_ATTEMPTS, REQUEST_LIMIT_WINDOW_MS),
+      recordRateHit(env, emailLimit.keyHash, REQUEST_MAX_ATTEMPTS * 2, REQUEST_LIMIT_WINDOW_MS),
+    ]);
 
     const user = await env.DB.prepare('SELECT id, email, status FROM users WHERE email = ?').bind(email).first();
     if (user && user.status !== 'active') return json({ ok: true, message: 'If the account is eligible, a code has been sent.' });
@@ -620,9 +640,16 @@ export async function handleAuthRoute(request, env, ctx, session) {
     if (!isValidEmail(email)) return json({ error: 'Enter a valid email address.' }, 400);
 
     const limitKey = `reset:${getClientIp(request)}:${email}`;
-    const limit = await checkRateLimit(env, limitKey, REQUEST_MAX_ATTEMPTS, REQUEST_LIMIT_WINDOW_MS);
-    if (limit.blocked) return json({ error: 'Too many reset requests. Please wait 10 minutes.' }, 429);
-    await recordRateHit(env, limit.keyHash, REQUEST_MAX_ATTEMPTS, REQUEST_LIMIT_WINDOW_MS);
+    const emailLimitKey = `reset:email:${email}`;
+    const [limit, emailLimit] = await Promise.all([
+      checkRateLimit(env, limitKey, REQUEST_MAX_ATTEMPTS, REQUEST_LIMIT_WINDOW_MS),
+      checkRateLimit(env, emailLimitKey, REQUEST_MAX_ATTEMPTS * 2, REQUEST_LIMIT_WINDOW_MS),
+    ]);
+    if (limit.blocked || emailLimit.blocked) return json({ error: 'Too many reset requests. Please wait 10 minutes.' }, 429);
+    await Promise.all([
+      recordRateHit(env, limit.keyHash, REQUEST_MAX_ATTEMPTS, REQUEST_LIMIT_WINDOW_MS),
+      recordRateHit(env, emailLimit.keyHash, REQUEST_MAX_ATTEMPTS * 2, REQUEST_LIMIT_WINDOW_MS),
+    ]);
 
     const user = await env.DB.prepare('SELECT id, email, status FROM users WHERE email = ?').bind(email).first();
     if (user && user.status === 'active') {

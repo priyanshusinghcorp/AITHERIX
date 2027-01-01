@@ -133,7 +133,12 @@ function getByokPayload() {
   return out;
 }
 
-function attachByokHeader(headers) {
+function shouldSendByokHeader(path = '') {
+  return /^\/api\/(chat(\/|$)|guest\/chat(\/|$)|models(\/|$|\?)|providers(\/|$)|images\/generate(\/|$)|projects\/[^/]+\/memory\/autofill(\/|$))/i.test(String(path));
+}
+
+function attachByokHeader(headers, path = '') {
+  if (path && !shouldSendByokHeader(path)) return;
   const payload = getByokPayload();
   if (Object.keys(payload).length) {
     try { headers.set('x-aitherix-byok', JSON.stringify(payload)); } catch { /* ignore */ }
@@ -151,8 +156,9 @@ const state = {
   fileSearch: '', memory: { summary: '', currentTask: '', completed: [], decisions: [], nextSteps: [] },
   memoryDirty: false, attached: [], checkpoints: [], sending: false, abortController: null,
   chatSearch: '', codeBlocks: new Map(), tableData: new Map(), autoScroll: true, speakingMessageId: null,
-  ttsRunId: 0, ttsPrefs: loadTtsPrefs(),
-  activeRecognition: null, activePreviewUrl: null, uploading: [],
+  ttsRunId: 0, ttsPrefs: loadTtsPrefs(), ttsKeepAliveTimer: null,
+  activeRecognition: null, voiceStopTimer: null, voiceSessionId: 0, voiceStopping: false,
+  activePreviewUrl: null, uploading: [],
   capFilter: 'all', byokKeys: loadByokKeys(),
   vaultKeys: [], customModels: [],
   authMode: 'login', turnstileWidgetId: null, turnstileToken: '',
@@ -166,7 +172,7 @@ async function api(path, options = {}) {
   if (options.body && !(options.body instanceof FormData) && !headers.has('content-type')) {
     headers.set('content-type', 'application/json');
   }
-  if (path.startsWith('/api/')) attachByokHeader(headers);
+  if (path.startsWith('/api/')) attachByokHeader(headers, path);
   const response = await fetch(path, { ...options, headers, credentials: 'same-origin' });
   const contentType = response.headers.get('content-type') || '';
   const data = contentType.includes('application/json') ? await response.json() : await response.text();
@@ -179,14 +185,44 @@ async function api(path, options = {}) {
   return data;
 }
 
-function toast(message, type = 'ok') {
+function toast(message, type = 'ok', options = {}) {
   const region = $('#toast-region');
   if (!region) return;
+  const dedupeKey = options.key || '';
+  if (dedupeKey) {
+    const existing = region.querySelector(`[data-toast-key="${CSS.escape(dedupeKey)}"]`);
+    if (existing) existing.remove();
+  }
+  // Deduplicate identical messages and cap visible stack so toasts never crowd chat.
+  const maxToasts = 2;
+  for (const child of [...region.children]) {
+    if (child.querySelector('.toast-text')?.textContent === message) child.remove();
+  }
+  while (region.children.length >= maxToasts) {
+    region.firstElementChild?.remove();
+  }
   const node = document.createElement('div');
   node.className = `toast ${type === 'error' ? 'error' : ''}`;
-  node.textContent = message;
+  if (dedupeKey) node.dataset.toastKey = dedupeKey;
+  const textSpan = document.createElement('span');
+  textSpan.className = 'toast-text';
+  textSpan.textContent = message;
+  node.append(textSpan);
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'toast-dismiss';
+  closeBtn.setAttribute('aria-label', 'Dismiss notification');
+  closeBtn.textContent = '×';
+  let timer = null;
+  const dismiss = () => {
+    if (timer) clearTimeout(timer);
+    node.remove();
+  };
+  closeBtn.addEventListener('click', dismiss);
+  node.append(closeBtn);
   region.append(node);
-  setTimeout(() => node.remove(), type === 'error' ? 4600 : 3400);
+  const duration = Number(options.duration) || (type === 'error' ? 4600 : 3200);
+  timer = setTimeout(dismiss, duration);
 }
 
 function setLoading(button, loading, label) {
@@ -253,23 +289,35 @@ async function copyToClipboard(text) {
 
 function stripMarkdownForSpeech(source = '') {
   return String(source)
+    // Remove fenced code blocks completely so TTS doesn't read punctuation soup
     .replace(/```[\w.+-]*\n?([\s\S]*?)```/g, ' Code snippet omitted. ')
+    .replace(/```[\w.+-]*\n?[\s\S]*$/g, ' Code snippet omitted. ')
+    // Images & markdown links
     .replace(/!\[([^\]]*)\]\([^)]+\)/g, (_m, alt) => alt ? ` Image: ${alt}. ` : ' Image. ')
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-    .replace(/https?:\/\/[^\s)]+/gi, 'link')
+    // Raw URLs & emails
+    .replace(/https?:\/\/[^\s)>"']+/gi, ' link ')
+    .replace(/\bwww\.[^\s)>"']+/gi, ' link ')
+    // Inline code backticks
     .replace(/`([^`]+)`/g, '$1')
+    // Markdown table separators & pipes
     .replace(/^[ \t]*\|?[\s:|-]+\|[\s:|-]+\|?[ \t]*$/gm, ' ')
     .replace(/\|/g, ', ')
+    // Horizontal rules, headings, blockquotes, list markers
     .replace(/^[ \t]*(?:---|\*\*\*|___)[ \t]*$/gm, '. ')
     .replace(/^#{1,6}\s+/gm, '')
-    .replace(/^[ \t]*[-*•]\s+/gm, '')
+    .replace(/^[ \t]*>+\s?/gm, '')
+    .replace(/^[ \t]*[-*•▪◦]\s+/gm, '')
     .replace(/^[ \t]*\d+[.)]\s+/gm, '')
-    .replace(/[*_~>]+/g, '')
+    // Bold/italic/strikethrough/HTML tags
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/[*_~`]+/g, '')
     .replace(/&amp;/g, ' and ')
     .replace(/&lt;/g, ' less than ')
     .replace(/&gt;/g, ' greater than ')
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'")
+    // Common abbreviations for smoother cadence
     .replace(/\be\.g\.\s*/gi, 'for example, ')
     .replace(/\bi\.e\.\s*/gi, 'that is, ')
     .replace(/\betc\.\b/gi, 'et cetera')
@@ -277,83 +325,124 @@ function stripMarkdownForSpeech(source = '') {
     .replace(/\bw\/o\b/gi, 'without')
     .replace(/\bw\/\s*/gi, 'with ')
     .replace(/\s*&\s*/g, ' and ')
-    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, ' ')
+    // Remove decorative symbols/emojis
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{200D}\u{FE0F}]/gu, ' ')
+    // Natural pause for paragraph breaks
     .replace(/\n{2,}/g, '. ')
     .replace(/\n+/g, ', ')
-    .replace(/\s*([.,!?])\s*/g, '$1 ')
+    .replace(/\s*([.,!?;:])\s*/g, '$1 ')
     .replace(/([.,!?]){2,}/g, '$1')
     .replace(/\s{2,}/g, ' ')
     .trim();
 }
 
-const US_VOICE_RANKS = [
-  /ava.*(premium|enhanced|natural|online)/i,
-  /zoe.*(premium|enhanced|natural|online)/i,
-  /allison.*(premium|enhanced|natural|online)/i,
-  /microsoft aria online/i,
-  /microsoft jenny online/i,
-  /microsoft andrew online/i,
-  /microsoft emma online/i,
-  /microsoft guy online/i,
-  /microsoft brian online/i,
-  /microsoft ava online/i,
-  /google us english/i,
-  /\bsamantha\b/i,
-  /\balex\b/i,
-  /\bava\b/i,
-  /\bzoe\b/i,
-  /\ballison\b/i,
-  /\bnicky\b/i,
-  /\bevan\b/i,
-  /\baaron\b/i,
-  /natural|neural|enhanced|premium/i,
-  /microsoft (zira|david|mark)/i,
+function detectSpeechLang(text = '') {
+  const sample = String(text || '').slice(0, 800);
+  if (/[\u0900-\u097F]/.test(sample)) return 'hi-IN';
+  if (/[\u0600-\u06FF]/.test(sample)) return 'ar-SA';
+  if (/[\u4E00-\u9FFF]/.test(sample)) return 'zh-CN';
+  if (/[\u3040-\u30FF]/.test(sample)) return 'ja-JP';
+  if (/[\uAC00-\uD7AF]/.test(sample)) return 'ko-KR';
+  if (/[\u0400-\u04FF]/.test(sample)) return 'ru-RU';
+  if (/[\u0980-\u09FF]/.test(sample)) return 'bn-IN';
+  if (/[\u0B80-\u0BFF]/.test(sample)) return 'ta-IN';
+  const navLang = String(navigator.language || 'en-US').replace('_', '-');
+  return navLang.toLowerCase().startsWith('en') ? 'en-US' : navLang;
+}
+
+const ROBOTIC_VOICE_RE = /\b(espeak|espeak-ng|festival|pico|rhvoice|flite|mbrola|klatt|compact|novoice)\b/i;
+
+const NATURAL_VOICE_PATTERNS = [
+  /natural/i,
+  /neural/i,
+  /online\s*\(natural\)/i,
+  /enhanced/i,
+  /premium/i,
+  /wavenet|studio|chirp/i,
+  /microsoft\s+(aria|jenny|andrew|emma|guy|brian|ava|sonia|libby|neerja|swara|madhur)/i,
+  /google\s+(us\s+english|uk\s+english|हिन्दी|hindi)/i,
+  /\b(samantha|ava|zoe|allison|nicky|evan|aaron|karen|daniel|moira|tessa|lekha|veena|rishi)\b/i,
+  /microsoft\s+(zira|david|mark)/i,
 ];
 
-function scoreEnglishVoice(voice) {
-  const lang = String(voice?.lang || '').replace('_', '-').toLowerCase();
+function scoreVoiceForLang(voice, targetLang = 'en-US') {
   const name = String(voice?.name || '');
-  let score = 0;
-  if (lang === 'en-us') score += 1000;
-  else if (lang.startsWith('en-us')) score += 900;
-  else if (lang.startsWith('en')) score += 200;
+  const vLang = String(voice?.lang || '').replace('_', '-').toLowerCase();
+  const target = String(targetLang || 'en-US').replace('_', '-').toLowerCase();
+  const targetBase = target.split('-')[0];
+  if (!vLang) return -1;
+
+  let score = -1;
+  if (vLang === target) score = 1200;
+  else if (vLang.startsWith(`${targetBase}-`)) score = 950;
+  else if (vLang === targetBase) score = 900;
+  else if (targetBase === 'en' && vLang.startsWith('en')) score = 600;
   else return -1;
-  for (let i = 0; i < US_VOICE_RANKS.length; i++) {
-    if (US_VOICE_RANKS[i].test(name)) {
-      score += 500 - i * 15;
+
+  // Strongly penalize robotic fallback synthesizers
+  if (ROBOTIC_VOICE_RE.test(name)) score -= 800;
+
+  // Prefer natural, neural, online, enhanced, and studio-quality voices
+  for (let i = 0; i < NATURAL_VOICE_PATTERNS.length; i++) {
+    if (NATURAL_VOICE_PATTERNS[i].test(name)) {
+      score += 550 - i * 25;
       break;
     }
   }
-  if (voice.localService) score += 20;
-  if (voice.default && lang.startsWith('en-us')) score += 10;
+  if (/online/i.test(name) && !ROBOTIC_VOICE_RE.test(name)) score += 120;
+  if (voice.localService && /enhanced|premium|natural/i.test(name)) score += 60;
+  if (voice.default && vLang.startsWith(targetBase)) score += 15;
   return score;
 }
 
-function getEnglishVoices() {
+function getRankedVoices(targetLang = 'en-US') {
   if (!('speechSynthesis' in window)) return [];
   const all = speechSynthesis.getVoices() || [];
-  return all
-    .map(v => ({ voice: v, score: scoreEnglishVoice(v) }))
-    .filter(item => item.score >= 0)
+  const ranked = all
+    .map(v => ({ voice: v, score: scoreVoiceForLang(v, targetLang) }))
+    .filter(item => item.score > -500)
     .sort((a, b) => b.score - a.score)
     .map(item => item.voice);
+  if (ranked.length) return ranked;
+  // Fall back to English voices if no matching language voice is installed
+  if (!String(targetLang).toLowerCase().startsWith('en')) {
+    return all
+      .map(v => ({ voice: v, score: scoreVoiceForLang(v, 'en-US') }))
+      .filter(item => item.score > -500)
+      .sort((a, b) => b.score - a.score)
+      .map(item => item.voice);
+  }
+  return all.filter(v => !ROBOTIC_VOICE_RE.test(v?.name || ''));
 }
 
-function pickAmericanVoice(preferredName = '') {
-  const voices = getEnglishVoices();
+function getEnglishVoices() {
+  return getRankedVoices('en-US');
+}
+
+function pickBestVoice(preferredName = '', targetLang = 'en-US') {
+  const voices = getRankedVoices(targetLang);
   if (!voices.length) return null;
   if (preferredName) {
-    const exact = voices.find(v => v.name === preferredName);
-    if (exact) return exact;
+    const all = speechSynthesis.getVoices() || [];
+    const exact = all.find(v => v.name === preferredName);
+    if (exact) {
+      const exactBase = String(exact.lang || '').split(/[-_]/)[0].toLowerCase();
+      const targetBase = String(targetLang || 'en-US').split(/[-_]/)[0].toLowerCase();
+      if (exactBase === targetBase) return exact;
+    }
   }
   return voices[0];
 }
 
-function splitSpeechChunks(text, maxLen = 220) {
+function pickAmericanVoice(preferredName = '') {
+  return pickBestVoice(preferredName, 'en-US');
+}
+
+function splitSpeechChunks(text, maxLen = 190) {
   const clean = String(text || '').trim();
   if (!clean) return [];
   if (clean.length <= maxLen) return [clean];
-  const sentences = clean.match(/[^.!?]+[.!?]+|[^.!?]+$/g) || [clean];
+  const sentences = clean.match(/[^.!?;]+[.!?;]+|[^.!?;]+$/g) || [clean];
   const chunks = [];
   let buf = '';
   for (const raw of sentences) {
@@ -366,12 +455,25 @@ function splitSpeechChunks(text, maxLen = 220) {
       if (part.length <= maxLen) {
         buf = part;
       } else {
-        // Break extra-long clauses on commas or spaces so speech stays responsive.
-        const words = part.split(/\s+/);
+        // Break long clauses on commas first, then words, so pacing stays natural.
+        const clauses = part.split(/(?<=,)\s+/);
         buf = '';
-        for (const w of words) {
-          if ((buf ? buf.length + 1 : 0) + w.length <= maxLen) buf = buf ? `${buf} ${w}` : w;
-          else { if (buf) chunks.push(buf); buf = w; }
+        for (const clause of clauses) {
+          if ((buf ? buf.length + 1 : 0) + clause.length <= maxLen) {
+            buf = buf ? `${buf} ${clause}` : clause;
+          } else {
+            if (buf) chunks.push(buf);
+            if (clause.length <= maxLen) {
+              buf = clause;
+            } else {
+              const words = clause.split(/\s+/);
+              buf = '';
+              for (const w of words) {
+                if ((buf ? buf.length + 1 : 0) + w.length <= maxLen) buf = buf ? `${buf} ${w}` : w;
+                else { if (buf) chunks.push(buf); buf = w; }
+              }
+            }
+          }
         }
       }
     }
@@ -380,10 +482,19 @@ function splitSpeechChunks(text, maxLen = 220) {
   return chunks;
 }
 
+function clearTtsKeepAlive() {
+  if (state.ttsKeepAliveTimer) {
+    clearInterval(state.ttsKeepAliveTimer);
+    state.ttsKeepAliveTimer = null;
+  }
+}
+
 function updateReadAloudButtons() {
   $$('[data-read-message]').forEach(btn => {
     const active = Boolean(state.speakingMessageId && btn.dataset.readMessage === state.speakingMessageId);
     btn.classList.toggle('speaking', active);
+    btn.setAttribute('aria-pressed', String(active));
+    btn.setAttribute('aria-label', active ? 'Stop reading aloud' : 'Read aloud');
     const label = btn.querySelector('span');
     if (label) label.textContent = active ? 'Stop reading' : 'Read aloud';
   });
@@ -392,15 +503,48 @@ function updateReadAloudButtons() {
 function stopReadAloud() {
   state.ttsRunId += 1;
   state.speakingMessageId = null;
+  clearTtsKeepAlive();
   if ('speechSynthesis' in window) {
     try { speechSynthesis.cancel(); } catch { /* ignore */ }
   }
   updateReadAloudButtons();
 }
 
-function stopVoiceInput() {
-  if (state.activeRecognition) {
-    try { state.activeRecognition.stop(); } catch { /* ignore */ }
+function setVoiceButtonState(active) {
+  const btn = $('#voice-button');
+  if (!btn) return;
+  btn.classList.toggle('active', active);
+  btn.setAttribute('aria-pressed', String(active));
+  btn.setAttribute('aria-label', active ? 'Stop voice input' : 'Voice input');
+  btn.title = active ? 'Stop voice input' : 'Voice input';
+}
+
+function stopVoiceInput({ abort = true, refocus = false } = {}) {
+  state.voiceSessionId += 1;
+  if (state.voiceStopTimer) {
+    clearTimeout(state.voiceStopTimer);
+    state.voiceStopTimer = null;
+  }
+  const rec = state.activeRecognition;
+  state.activeRecognition = null;
+  state.voiceStopping = false;
+  setVoiceButtonState(false);
+
+  if (rec) {
+    rec.onresult = null;
+    rec.onerror = null;
+    rec.onend = null;
+    rec.onstart = null;
+    rec.onaudiostart = null;
+    try {
+      if (abort && typeof rec.abort === 'function') rec.abort();
+      else if (typeof rec.stop === 'function') rec.stop();
+    } catch {
+      try { rec.abort?.(); } catch { /* ignore */ }
+    }
+  }
+  if (refocus && state.view === 'chat' && !state.sending && $('#modal-backdrop')?.classList.contains('hidden')) {
+    $('#prompt-input')?.focus();
   }
 }
 
@@ -430,6 +574,12 @@ function renderMarkdown(source, messageId = 'msg') {
   const codeItems = [];
   const inlineItems = [];
   const tableItems = [];
+  const nonce = Math.random().toString(36).slice(2, 8);
+  const codeToken = idx => `\u0000C${nonce}_${idx}\u0000`;
+  const inlToken = idx => `\u0000I${nonce}_${idx}\u0000`;
+  const codeRe = new RegExp(`\\u0000C${nonce}_(\\d+)\\u0000`, 'g');
+  const codeOnlyRe = new RegExp(`^\\u0000C${nonce}_\\d+\\u0000$`);
+  const inlRe = new RegExp(`\\u0000I${nonce}_(\\d+)\\u0000`, 'g');
   let raw = String(source || '').replace(/\r\n/g, '\n');
 
   // Extract closed fenced code blocks first from RAW text so code stays unescaped for copy/save.
@@ -437,7 +587,7 @@ function renderMarkdown(source, messageId = 'msg') {
     const idx = codeItems.length;
     const key = `${messageId}:code:${idx}`;
     codeItems.push({ key, language: language || 'text', code: code.replace(/\n$/, '') });
-    return `\n@@CODE_${idx}@@\n`;
+    return `\n${codeToken(idx)}\n`;
   });
 
   // Also render an open (unclosed) fenced code block cleanly during live streaming.
@@ -445,14 +595,14 @@ function renderMarkdown(source, messageId = 'msg') {
     const idx = codeItems.length;
     const key = `${messageId}:code:${idx}`;
     codeItems.push({ key, language: language || 'text', code: code.replace(/\n$/, '') });
-    return `\n@@CODE_${idx}@@\n`;
+    return `\n${codeToken(idx)}\n`;
   });
 
   // Extract inline code before escaping & formatting.
   raw = raw.replace(/`([^`\n]+)`/g, (_match, code) => {
     const idx = inlineItems.length;
     inlineItems.push(code);
-    return `@@INL_${idx}@@`;
+    return inlToken(idx);
   });
 
   let value = escapeHtml(raw);
@@ -476,11 +626,17 @@ function renderMarkdown(source, messageId = 'msg') {
     const rows = block.trim().split('\n').map(l => l.trim()).filter(Boolean);
     if (rows.length < 2 || !/^\|?[\s:|-]+\|[\s:|-]+\|?$/.test(rows[1]) || !rows[1].includes('-')) return block;
     const splitRow = row => row.replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+    const unescapeBasic = s => String(s || '')
+      .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
     const headers = splitRow(rows[0]);
-    const headerPlain = headers.map(h => h.replace(/<[^>]+>/g, '').replace(/@@INL_(\d+)@@/g, (_m, i) => inlineItems[Number(i)] || '').trim());
+    const headerPlain = headers.map(h => unescapeBasic(h.replace(/<[^>]+>/g, '').replace(inlRe, (_m, i) => inlineItems[Number(i)] || '')).trim());
     const bodyRows = rows.slice(2).map(splitRow);
     const tableKey = `${messageId}:tbl:${tableItems.length}`;
-    tableItems.push({ key: tableKey, headers: headerPlain, rows: bodyRows.map(r => r.map(c => c.replace(/<[^>]+>/g, '').replace(/@@INL_(\d+)@@/g, (_m, i) => inlineItems[Number(i)] || '').trim())) });
+    tableItems.push({
+      key: tableKey,
+      headers: headerPlain,
+      rows: bodyRows.map(r => r.map(c => unescapeBasic(c.replace(/<[^>]+>/g, '').replace(inlRe, (_m, i) => inlineItems[Number(i)] || '')).trim())),
+    });
     const headHtml = headers.map(c => `<th>${c}</th>`).join('');
     const bodyHtml = bodyRows.map(cols => {
       const cells = headers.map((_h, ci) => `<td data-label="${escapeHtml(headerPlain[ci] || `Column ${ci + 1}`)}">${cols[ci] ?? ''}</td>`).join('');
@@ -504,16 +660,16 @@ function renderMarkdown(source, messageId = 'msg') {
   value = value.split(/\n{2,}/).map(part => {
     const trimmed = part.trim();
     if (!trimmed) return '';
-    if (/^@@CODE_\d+@@$/.test(trimmed)) return trimmed;
+    if (codeOnlyRe.test(trimmed)) return trimmed;
     if (/^<(h[1-3]|ul|ol|blockquote|pre|div|table|hr|img)/.test(trimmed)) return trimmed;
     return `<p>${trimmed.replace(/\n/g, '<br>')}</p>`;
   }).filter(Boolean).join('\n');
 
   // Restore inline code (escape ONCE)
-  value = value.replace(/@@INL_(\d+)@@/g, (_m, index) => `<code class="inline-code">${escapeHtml(inlineItems[Number(index)] || '')}</code>`);
+  value = value.replace(inlRe, (_m, index) => `<code class="inline-code">${escapeHtml(inlineItems[Number(index)] || '')}</code>`);
 
   // Restore code blocks (escape ONCE for display, keep RAW in state.codeBlocks for copy/save)
-  value = value.replace(/@@CODE_(\d+)@@/g, (_m, index) => {
+  value = value.replace(codeRe, (_m, index) => {
     const item = codeItems[Number(index)];
     if (!item) return '';
     state.codeBlocks.set(item.key, item);
@@ -592,6 +748,63 @@ function renderGeneratedImages(attachments) {
   }).join('');
 }
 
+function fileBadgeInfo(file = {}) {
+  const rawExt = String(file.format || '').toLowerCase()
+    || String(file.name || '').split('.').pop().toLowerCase()
+    || 'file';
+  const ext = rawExt.replace(/[^a-z0-9]/g, '').slice(0, 6) || 'file';
+  if (ext === 'pdf') return { label: 'PDF', cls: 'pdf' };
+  if (ext === 'zip') return { label: 'ZIP', cls: 'zip' };
+  if (ext === 'csv' || ext === 'tsv') return { label: ext.toUpperCase(), cls: 'csv' };
+  if (ext === 'json') return { label: 'JSON', cls: 'json' };
+  if (ext === 'html' || ext === 'htm') return { label: 'HTML', cls: 'html' };
+  if (ext === 'md' || ext === 'markdown') return { label: 'MD', cls: 'md' };
+  if (ext === 'txt' || ext === 'log') return { label: ext.toUpperCase(), cls: 'txt' };
+  if (['js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'py', 'java', 'c', 'cpp', 'cs', 'go', 'rs', 'php', 'rb', 'sh', 'sql', 'css', 'xml', 'yaml', 'yml', 'toml', 'svg'].includes(ext)) {
+    return { label: ext.toUpperCase(), cls: 'code' };
+  }
+  return { label: ext.toUpperCase(), cls: 'doc' };
+}
+
+function renderGeneratedFiles(attachments) {
+  const files = (attachments || []).filter(a => a?.kind === 'generated_file' && (a?.downloadUrl || a?.url));
+  if (!files.length) return '';
+  const cards = files.map(file => {
+    const url = file.downloadUrl || file.url;
+    const name = file.name || 'download';
+    const badge = fileBadgeInfo(file);
+    const metaParts = [formatSize(Number(file.size) || 0)];
+    if (Number.isFinite(Number(file.entryCount)) && Number(file.entryCount) > 0) {
+      metaParts.push(`${file.entryCount} file${Number(file.entryCount) === 1 ? '' : 's'}`);
+    }
+    const metaText = metaParts.join(' · ');
+    return `<div class="file-card" role="group" aria-label="${escapeHtml(name)}">
+      <span class="file-card-badge ${escapeHtml(badge.cls)}" aria-hidden="true">${escapeHtml(badge.label)}</span>
+      <div class="file-card-info">
+        <strong title="${escapeHtml(name)}">${escapeHtml(name)}</strong>
+        <small>${escapeHtml(metaText)}</small>
+      </div>
+      <div class="file-card-actions">
+        <a class="subtle-button file-card-download" href="${escapeHtml(url)}" download="${escapeHtml(name)}" aria-label="Download ${escapeHtml(name)}">
+          ${ICONS.download}
+          <span>Download</span>
+        </a>
+      </div>
+    </div>`;
+  }).join('');
+  return `<div class="generated-files">${cards}</div>`;
+}
+
+function upsertGeneratedFileAttachment(message, fileObj) {
+  if (!message || !fileObj) return;
+  let current = [];
+  try { current = JSON.parse(message.attachments_json || '[]'); } catch { current = []; }
+  if (!Array.isArray(current)) current = [];
+  const exists = current.some(a => a?.id && fileObj.id && a.id === fileObj.id);
+  if (!exists) current.push(fileObj);
+  message.attachments_json = JSON.stringify(current);
+}
+
 function messageHtml(message, index, total, previousAssistant = null, isNew = false) {
   const role = message.role;
   const label = role === 'user'
@@ -609,7 +822,8 @@ function messageHtml(message, index, total, previousAssistant = null, isNew = fa
   let attachments = [];
   try { attachments = JSON.parse(message.attachments_json || '[]'); } catch { attachments = []; }
   const generatedHtml = role === 'assistant' ? renderGeneratedImages(attachments) : '';
-  const regularAttachments = attachments.filter(a => a?.kind !== 'generated_image');
+  const generatedFilesHtml = role === 'assistant' ? renderGeneratedFiles(attachments) : '';
+  const regularAttachments = attachments.filter(a => a?.kind !== 'generated_image' && a?.kind !== 'generated_file');
   const filesHtml = regularAttachments.length
     ? `<div class="message-attachments">${regularAttachments.map(a => `<span class="attachment-chip">${ICONS.file}<span class="chip-name">${escapeHtml(a.name || 'Attachment')}</span></span>`).join('')}</div>`
     : '';
@@ -665,6 +879,7 @@ function messageHtml(message, index, total, previousAssistant = null, isNew = fa
       ${fallbackBanner}
       ${errorCardHtml || `<div class="message-bubble">${content}</div>`}
       ${generatedHtml}
+      ${generatedFilesHtml}
       ${filesHtml}
       ${actions}
     </div>
@@ -1474,7 +1689,7 @@ async function sendGuestMessage(text, { fromComposer = false, skipUserPersistUi 
   scrollToBottom(true);
 
   const updateGuestStreamBubble = () => {
-    const bubble = $(`[data-message-id="${assistantId}"] .message-bubble`);
+    const bubble = $(`[data-message-id="${CSS.escape(assistantId)}"] .message-bubble`);
     if (bubble) bubble.innerHTML = renderMarkdown(assistantMessage.content || '', assistantId);
   };
 
@@ -1667,6 +1882,7 @@ async function sendMessage(text, { fromComposer = false, forceImage = false, ski
   scrollToBottom(true);
 
   let meta = null;
+  let hasGeneratedFile = false;
   let turnTracking = { conversationId: null, userMessageId: null, assistantMessageId: null };
   let fullText = '';
   let displayedLen = 0;
@@ -1838,10 +2054,22 @@ async function sendMessage(text, { fromComposer = false, forceImage = false, ski
       } else if (event.type === 'delta') {
         fullText += event.text || '';
         ensureDrain();
+      } else if (event.type === 'file' && event.file) {
+        upsertGeneratedFileAttachment(assistantMessage, event.file);
+        hasGeneratedFile = true;
       } else if (event.type === 'done') {
         streamDone = true;
         if (event.generatedImage) {
           assistantMessage.attachments_json = JSON.stringify([event.generatedImage]);
+        }
+        if (Array.isArray(event.generatedFiles) && event.generatedFiles.length) {
+          for (const gf of event.generatedFiles) upsertGeneratedFileAttachment(assistantMessage, gf);
+          hasGeneratedFile = true;
+        }
+        if (typeof event.cleanedReply === 'string' && event.cleanedReply.trim()) {
+          fullText = event.cleanedReply;
+          displayedLen = Math.min(displayedLen, fullText.length);
+          assistantMessage.content = fullText.slice(0, displayedLen);
         }
       } else if (event.type === 'error') {
         throw new Error(event.error || 'The response stream failed.');
@@ -1885,7 +2113,7 @@ async function sendMessage(text, { fromComposer = false, forceImage = false, ski
 
     state.attached = [];
     renderAttachmentPreview();
-    if (meta.generatedImage) loadFiles().catch(() => {});
+    if (meta.generatedImage || hasGeneratedFile) loadFiles().catch(() => {});
     await loadProjectConversationsOnly();
     setSaveStatus('saved');
     if (drainStoppedByUser) {
@@ -1972,9 +2200,14 @@ async function extractFileText(file) {
       pdfjs.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs';
       const doc = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
       let output = '';
-      for (let page = 1; page <= Math.min(doc.numPages, 35); page++) {
+      const maxPages = 60;
+      const pagesToRead = Math.min(doc.numPages, maxPages);
+      for (let page = 1; page <= pagesToRead; page++) {
         const content = await (await doc.getPage(page)).getTextContent();
         output += content.items.map(item => item.str || '').join(' ') + '\n';
+      }
+      if (doc.numPages > maxPages) {
+        output += `\n[Note: extracted first ${maxPages} of ${doc.numPages} pages in browser.]\n`;
       }
       return output;
     } catch {
@@ -2045,6 +2278,7 @@ function uploadWithProgress(path, formData, onProgress) {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', path, true);
     xhr.withCredentials = true;
+    xhr.timeout = 60000;
     xhr.upload.addEventListener('progress', event => {
       if (event.lengthComputable && onProgress) {
         onProgress(Math.min(100, Math.round((event.loaded / event.total) * 100)));
@@ -2063,10 +2297,32 @@ function uploadWithProgress(path, formData, onProgress) {
       if (xhr.status === 401 && state.authRequired) showLoginScreen();
       reject(new Error(data?.error || `Upload failed (${xhr.status})`));
     });
+    xhr.addEventListener('timeout', () => reject(new Error('Upload timed out. Check your connection and try again.')));
     xhr.addEventListener('error', () => reject(new Error('Network error while uploading file.')));
     xhr.addEventListener('abort', () => reject(new Error('Upload cancelled.')));
     xhr.send(formData);
   });
+}
+
+function renderUploadStatusBar() {
+  const bar = $('#upload-status-bar');
+  if (!bar) return;
+  const chatItems = state.uploading.filter(item => item.forChat);
+  if (!chatItems.length) {
+    bar.classList.add('hidden');
+    bar.innerHTML = '';
+    return;
+  }
+  const active = chatItems[0];
+  const count = chatItems.length;
+  const label = count > 1
+    ? `Uploading ${count} files… (${escapeHtml(active.name)})`
+    : `${uploadStatusLabel(active)} ${escapeHtml(active.name)}`;
+  const pct = active.stage === 'uploading' && active.progress > 0 ? active.progress : 0;
+  bar.classList.remove('hidden');
+  bar.innerHTML = `<span class="upload-spinner" aria-hidden="true"></span>
+    <span class="upload-status-bar-text">${label}</span>
+    <span class="upload-progress${pct === 0 ? ' indeterminate' : ''}"><i${pct > 0 ? ` style="width:${pct}%"` : ''}></i></span>`;
 }
 
 function updateUploadUi() {
@@ -2090,6 +2346,7 @@ function updateUploadUi() {
   }
   if (wsInput) wsInput.disabled = activeCount > 0;
 
+  renderUploadStatusBar();
   renderAttachmentPreview();
   renderFileList();
 }
@@ -2111,17 +2368,25 @@ async function uploadFiles(fileList, forChat = false) {
   }
   const files = [...fileList];
   const validFiles = [];
+  const rejected = [];
   for (const file of files) {
     if (file.size > 8 * 1024 * 1024) {
-      toast(`${file.name} exceeds the 8 MB upload limit.`, 'error');
+      rejected.push(`${file.name} (> 8 MB)`);
       continue;
     }
     validFiles.push(file);
   }
-  if (!validFiles.length) return;
+  if (!validFiles.length) {
+    if (rejected.length) toast(`Skipped ${rejected.length} file${rejected.length === 1 ? '' : 's'}: exceeds 8 MB limit.`, 'error', { key: 'upload-batch' });
+    return;
+  }
 
   const projectId = state.activeProject.id;
-  for (let i = 0; i < validFiles.length; i++) {
+  let uploadedCount = 0;
+  const failed = [...rejected];
+  const total = validFiles.length;
+
+  for (let i = 0; i < total; i++) {
     const file = validFiles[i];
     const item = {
       id: `up-${Date.now()}-${i}`,
@@ -2132,7 +2397,7 @@ async function uploadFiles(fileList, forChat = false) {
       forChat,
     };
     state.uploading.push(item);
-    setSaveStatus('working', `Uploading ${file.name}…`);
+    setSaveStatus('working', total > 1 ? `Uploading ${i + 1}/${total}…` : `Uploading ${file.name}…`);
     updateUploadUi();
     try {
       const extractedText = await extractFileText(file);
@@ -2146,7 +2411,7 @@ async function uploadFiles(fileList, forChat = false) {
       const uploaded = await uploadWithProgress(`/api/projects/${projectId}/files`, form, pct => {
         item.progress = pct;
         item.stage = pct >= 100 ? 'saving' : 'uploading';
-        setSaveStatus('working', pct >= 100 ? `Saving ${file.name}…` : `Uploading ${pct}%`);
+        setSaveStatus('working', total > 1 ? `Uploading ${i + 1}/${total} (${pct}%)` : (pct >= 100 ? `Saving ${file.name}…` : `Uploading ${pct}%`));
         updateUploadUi();
       });
 
@@ -2157,15 +2422,15 @@ async function uploadFiles(fileList, forChat = false) {
         const mime = String(file.type || '').toLowerCase() === 'image/jpg' ? 'image/jpeg' : file.type;
         state.attached.push({
           id: entry.id, name: file.name, type: mime, size: file.size,
-          extractedText: extractedText.slice(0, 45000), dataUrl,
+          extractedText, dataUrl,
         });
         if (dataUrl && /^image\/(png|jpeg|jpg|webp|gif)$/i.test(mime)) {
           await ensureVisionModelForAttachment();
         }
       }
-      toast(`${file.name} uploaded.`);
+      uploadedCount += 1;
     } catch (error) {
-      toast(`${file.name}: ${error.message}`, 'error');
+      failed.push(`${file.name} (${error.message})`);
     } finally {
       state.uploading = state.uploading.filter(u => u.id !== item.id);
       updateUploadUi();
@@ -2174,6 +2439,18 @@ async function uploadFiles(fileList, forChat = false) {
   await loadFiles();
   updateUploadUi();
   setSaveStatus(state.fileDirty || state.memoryDirty ? 'dirty' : 'saved');
+
+  // Show one compact summary toast instead of stacking one popup per file.
+  if (uploadedCount > 0 && failed.length === 0) {
+    const msg = uploadedCount === 1
+      ? `${validFiles[0].name} attached.`
+      : `${uploadedCount} files uploaded.`;
+    toast(msg, 'ok', { key: 'upload-batch', duration: 2400 });
+  } else if (uploadedCount > 0 && failed.length > 0) {
+    toast(`${uploadedCount} uploaded, ${failed.length} failed.`, 'error', { key: 'upload-batch', duration: 4200 });
+  } else if (failed.length > 0) {
+    toast(`Upload failed: ${failed[0]}${failed.length > 1 ? ` (+${failed.length - 1} more)` : ''}`, 'error', { key: 'upload-batch', duration: 4600 });
+  }
 }
 
 function renderAttachmentPreview() {
@@ -2457,7 +2734,7 @@ async function attachCurrentFile() {
     }
     state.attached.push({
       id: file.id, name: file.name, type: file.content_type, size: file.size,
-      extractedText: extractedText.slice(0, 45000), dataUrl,
+      extractedText, dataUrl,
     });
     if (dataUrl && /^image\/(png|jpeg|jpg|webp|gif)$/i.test(String(file.content_type || ''))) {
       await ensureVisionModelForAttachment();
@@ -3206,38 +3483,60 @@ function toggleReadAloud(messageId) {
   if (!message) return;
   stopReadAloud();
   const speechText = stripMarkdownForSpeech(message.content);
-  const chunks = splitSpeechChunks(speechText);
+  const chunks = splitSpeechChunks(speechText, 190);
   if (!chunks.length) {
     toast('Nothing to read aloud in this message.', 'error');
     return;
   }
   const runId = ++state.ttsRunId;
-  const chosenVoice = pickAmericanVoice(state.ttsPrefs.voiceName);
-  const rate = state.ttsPrefs.rate || 1.0;
+  const targetLang = detectSpeechLang(speechText);
+  const chosenVoice = pickBestVoice(state.ttsPrefs.voiceName, targetLang);
+  const baseRate = Number(state.ttsPrefs.rate) || 1.0;
+  // Slightly soften speaking rate for long natural voices so it feels calm and conversational.
+  const rate = Math.min(1.4, Math.max(0.75, baseRate));
   state.speakingMessageId = messageId;
   updateReadAloudButtons();
+
+  // Keep Chromium from silently pausing long utterances after ~15s.
+  clearTtsKeepAlive();
+  state.ttsKeepAliveTimer = setInterval(() => {
+    if (state.ttsRunId !== runId || !state.speakingMessageId) {
+      clearTtsKeepAlive();
+      return;
+    }
+    try {
+      if (speechSynthesis.speaking && !speechSynthesis.paused) {
+        speechSynthesis.pause();
+        speechSynthesis.resume();
+      }
+    } catch { /* ignore */ }
+  }, 10000);
 
   const speakChunk = index => {
     if (state.ttsRunId !== runId) return;
     if (index >= chunks.length) {
+      clearTtsKeepAlive();
       state.speakingMessageId = null;
       updateReadAloudButtons();
       return;
     }
     const utterance = new SpeechSynthesisUtterance(chunks[index]);
-    utterance.lang = 'en-US';
+    utterance.lang = chosenVoice?.lang || targetLang;
     utterance.rate = rate;
     utterance.pitch = 1.0;
+    utterance.volume = 1.0;
     if (chosenVoice) utterance.voice = chosenVoice;
     utterance.onend = () => {
       if (state.ttsRunId !== runId) return;
-      speakChunk(index + 1);
+      // Tiny breathing pause between sentence chunks sounds more natural.
+      setTimeout(() => { if (state.ttsRunId === runId) speakChunk(index + 1); }, 90);
     };
     utterance.onerror = event => {
       if (state.ttsRunId !== runId) return;
       if (event?.error !== 'canceled' && event?.error !== 'interrupted') {
         toast('Could not finish reading aloud.', 'error');
       }
+      clearTtsKeepAlive();
       state.speakingMessageId = null;
       updateReadAloudButtons();
     };
@@ -3272,8 +3571,13 @@ function applyTheme(theme) {
 
 function renderAvatarInto(el, avatarUrl, fallbackLetter) {
   if (!el) return;
+  el.textContent = '';
   if (avatarUrl && (/^https:\/\//i.test(avatarUrl) || /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(avatarUrl))) {
-    el.innerHTML = `<img src="${escapeHtml(avatarUrl)}" alt="" style="width:100%;height:100%;border-radius:inherit;object-fit:cover;display:block" />`;
+    const img = document.createElement('img');
+    img.src = avatarUrl;
+    img.alt = '';
+    img.style.cssText = 'width:100%;height:100%;border-radius:inherit;object-fit:cover;display:block';
+    el.append(img);
   } else {
     el.textContent = (fallbackLetter || 'U').charAt(0).toUpperCase();
   }
@@ -4569,6 +4873,24 @@ document.addEventListener('keydown', event => {
     if (!$('#version-list').classList.contains('hidden')) { $('#version-list').classList.add('hidden'); return; }
     if ($('#sidebar').classList.contains('open')) { closeMobileSidebar(); return; }
   }
+  if (event.key === 'Tab' && !$('#modal-backdrop')?.classList.contains('hidden')) {
+    const card = $('#modal-card');
+    if (card) {
+      const focusables = [...card.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+        .filter(el => el.offsetParent !== null);
+      if (focusables.length) {
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    }
+  }
   const mod = event.ctrlKey || event.metaKey;
   if (mod && event.key.toLowerCase() === 's') {
     if (state.view === 'files' && state.activeFile && !$('#code-editor').classList.contains('hidden')) {
@@ -4886,10 +5208,10 @@ document.addEventListener('click', async event => {
   }
 });
 
-// Voice input (American English dictation with live interim text)
+// Voice input with reliable stop/cleanup on desktop and mobile
 $('#voice-button').addEventListener('click', () => {
-  if (state.activeRecognition) {
-    stopVoiceInput();
+  if (state.activeRecognition || $('#voice-button').classList.contains('active')) {
+    stopVoiceInput({ abort: true, refocus: true });
     return;
   }
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -4902,14 +5224,26 @@ $('#voice-button').addEventListener('click', () => {
   const baseText = input.value;
   const separator = baseText && !/\s$/.test(baseText) ? ' ' : '';
   let finalTranscript = '';
+  const sessionId = ++state.voiceSessionId;
 
   const recognition = new Recognition();
-  recognition.lang = 'en-US';
+  recognition.lang = navigator.language || 'en-US';
   recognition.interimResults = true;
+  recognition.continuous = false;
   recognition.maxAlternatives = 1;
   state.activeRecognition = recognition;
-  $('#voice-button').classList.add('active');
+  setVoiceButtonState(true);
+
+  // Safety timeout prevents a stuck listening indicator if a mobile browser drops onend.
+  if (state.voiceStopTimer) clearTimeout(state.voiceStopTimer);
+  state.voiceStopTimer = setTimeout(() => {
+    if (state.voiceSessionId === sessionId && state.activeRecognition === recognition) {
+      stopVoiceInput({ abort: true });
+    }
+  }, 60000);
+
   recognition.onresult = event => {
+    if (state.voiceSessionId !== sessionId || state.activeRecognition !== recognition) return;
     let interim = '';
     for (let i = event.resultIndex; i < event.results.length; i++) {
       const piece = event.results[i][0]?.transcript || '';
@@ -4925,6 +5259,7 @@ $('#voice-button').addEventListener('click', () => {
     input.dispatchEvent(new Event('input'));
   };
   recognition.onerror = event => {
+    if (state.voiceSessionId !== sessionId || state.activeRecognition !== recognition) return;
     const messages = {
       'not-allowed': 'Microphone permission was denied. Allow mic access in your browser settings.',
       'service-not-allowed': 'Voice input is blocked by this browser.',
@@ -4932,29 +5267,33 @@ $('#voice-button').addEventListener('click', () => {
       'no-speech': 'Did not hear anything. Tap the mic and try again.',
       network: 'Voice input needs an internet connection.',
     };
-    if (event.error !== 'aborted') {
-      toast(messages[event.error] || 'Voice input could not be completed.', 'error');
+    const errCode = event?.error;
+    stopVoiceInput({ abort: true });
+    if (errCode && errCode !== 'aborted') {
+      toast(messages[errCode] || 'Voice input could not be completed.', 'error');
     }
   };
   recognition.onend = () => {
-    state.activeRecognition = null;
-    $('#voice-button').classList.remove('active');
-    if (state.view === 'chat' && !state.sending && $('#modal-backdrop')?.classList.contains('hidden')) {
-      input.focus();
-    }
+    if (state.voiceSessionId !== sessionId || state.activeRecognition !== recognition) return;
+    stopVoiceInput({ abort: false, refocus: true });
   };
   try {
     recognition.start();
   } catch {
-    state.activeRecognition = null;
-    $('#voice-button').classList.remove('active');
+    stopVoiceInput({ abort: true });
     toast('Could not start the microphone. Try again.', 'error');
+  }
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') {
+    if (state.activeRecognition) stopVoiceInput({ abort: true });
   }
 });
 
 window.addEventListener('beforeunload', () => {
   stopReadAloud();
-  stopVoiceInput();
+  stopVoiceInput({ abort: true });
 });
 
 if ('speechSynthesis' in window) {

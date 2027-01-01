@@ -51,6 +51,7 @@ export async function sendBrevoEmail(env, { to, subject, html, text }) {
       htmlContent: html,
       textContent: text,
     }),
+    signal: AbortSignal.timeout(10000),
   });
 
   if (!response.ok) {

@@ -144,6 +144,83 @@ export function getProviderLabel(provider, customLabel = '') {
   return PROVIDER_LABELS[provider] || provider;
 }
 
+// Per-provider character budget for conversation history + attached files.
+export function getProviderContextBudget(provider, compact = false) {
+  if (provider === 'groq') return compact ? 7500 : 16000;
+  if (provider === 'gemini') return compact ? 60000 : 180000;
+  if (provider === 'cloudflare') return compact ? 10000 : 24000;
+  if (provider === 'openrouter') return compact ? 24000 : 64000;
+  return compact ? 24000 : 64000;
+}
+
+const FILE_BLOCK_RE = /===== BEGIN FILE (\d+\/\d+): ([^\r\n]+?) =====\n([\s\S]*?)\n===== END FILE \1: [^\r\n]+? =====/g;
+
+// Fairly budget the latest message when it contains multiple attached file blocks
+// so every file stays represented instead of slicing off files after the first.
+function budgetMultiFileContent(content, maxChars) {
+  const str = String(content || '');
+  if (str.length <= maxChars) return str;
+
+  const matches = [...str.matchAll(FILE_BLOCK_RE)];
+  if (!matches.length) {
+    return str.slice(0, Math.max(120, maxChars)) + '\n…[trimmed]';
+  }
+
+  const promptPart = str.slice(0, matches[0].index).trimEnd();
+  const overheadPerFile = 140;
+  const reservedForPrompt = Math.min(promptPart.length, Math.max(200, Math.floor(maxChars * 0.25)));
+  const safePrompt = promptPart.length > reservedForPrompt
+    ? promptPart.slice(0, reservedForPrompt) + '\n…[prompt trimmed]'
+    : promptPart;
+
+  const remainingForFiles = Math.max(400, maxChars - safePrompt.length - matches.length * overheadPerFile);
+  // Water-filling allocation: small files keep 100% of their content,
+  // and remaining budget is split evenly across larger files.
+  const bodies = matches.map(m => m[3]);
+  const allocations = new Array(bodies.length).fill(0);
+  const unresolved = bodies.map((_, idx) => idx);
+  let pool = remainingForFiles;
+
+  while (unresolved.length) {
+    const share = Math.floor(pool / unresolved.length);
+    let settledAny = false;
+    for (let i = unresolved.length - 1; i >= 0; i--) {
+      const idx = unresolved[i];
+      if (bodies[idx].length <= share) {
+        allocations[idx] = bodies[idx].length;
+        pool -= bodies[idx].length;
+        unresolved.splice(i, 1);
+        settledAny = true;
+      }
+    }
+    if (!settledAny) {
+      for (const idx of unresolved) allocations[idx] = Math.max(120, share);
+      break;
+    }
+  }
+
+  const parts = [safePrompt];
+  for (let i = 0; i < matches.length; i++) {
+    const indexLabel = matches[i][1];
+    const headerMeta = matches[i][2];
+    const body = bodies[i];
+    const limit = allocations[i];
+    let fitted = body;
+    let suffix = '';
+    if (body.length > limit) {
+      // Keep both head and tail when a single file exceeds its fair share.
+      const headLen = Math.floor(limit * 0.72);
+      const tailLen = Math.max(40, limit - headLen - 64);
+      const omitted = body.length - headLen - tailLen;
+      fitted = `${body.slice(0, headLen)}\n…[truncated ${omitted} chars to fit model context]…\n${body.slice(-tailLen)}`;
+      suffix = ' [CONTEXT-TRIMMED]';
+    }
+    const endLabel = headerMeta.split(' (')[0];
+    parts.push(`\n\n===== BEGIN FILE ${indexLabel}: ${headerMeta}${suffix} =====\n${fitted}\n===== END FILE ${indexLabel}: ${endLabel} =====`);
+  }
+  return parts.join('');
+}
+
 // Trim conversation history by total estimated character budget so Groq free tier (8k TPM) doesn't return 413.
 export function trimHistoryForBudget(messages, maxChars = 14000, maxMessages = 18) {
   const recent = messages.slice(-maxMessages);
@@ -154,7 +231,9 @@ export function trimHistoryForBudget(messages, maxChars = 14000, maxMessages = 1
     if (!content.trim() && i !== recent.length - 1) continue;
     const sliceLimit = i === recent.length - 1 ? maxChars : Math.min(3500, maxChars - total);
     if (sliceLimit <= 120 && kept.length > 0) break;
-    const trimmed = content.length > sliceLimit ? content.slice(0, Math.max(120, sliceLimit)) + '\n…[trimmed]' : content;
+    const trimmed = i === recent.length - 1
+      ? budgetMultiFileContent(content, sliceLimit)
+      : (content.length > sliceLimit ? content.slice(0, Math.max(120, sliceLimit)) + '\n…[trimmed]' : content);
     kept.unshift({ role: recent[i].role, content: trimmed });
     total += trimmed.length;
     if (total >= maxChars) break;
@@ -185,6 +264,7 @@ export async function fetchLiveModels(provider, activeKey, { includePaid = false
     try {
       const response = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
         headers: { 'x-goog-api-key': activeKey },
+        signal: AbortSignal.timeout(10000),
       });
       if (response.ok) {
         const data = await response.json();
@@ -245,6 +325,7 @@ export async function fetchLiveModels(provider, activeKey, { includePaid = false
     try {
       const response = await fetch('https://api.groq.com/openai/v1/models', {
         headers: { Authorization: `Bearer ${activeKey}` },
+        signal: AbortSignal.timeout(10000),
       });
       if (response.ok) {
         const data = await response.json();
@@ -282,6 +363,7 @@ export async function fetchLiveModels(provider, activeKey, { includePaid = false
     try {
       const response = await fetch('https://openrouter.ai/api/v1/models', {
         headers: { Authorization: `Bearer ${activeKey}` },
+        signal: AbortSignal.timeout(10000),
       });
       if (response.ok) {
         const data = await response.json();
@@ -324,6 +406,7 @@ export async function fetchLiveModels(provider, activeKey, { includePaid = false
       const response = await fetch(`${effectiveBase}/models`, {
         headers: { Authorization: `Bearer ${activeKey}` },
         redirect: 'error',
+        signal: AbortSignal.timeout(10000),
       });
       if (response.ok) {
         const data = await response.json();
