@@ -158,7 +158,7 @@ const state = {
   chatSearch: '', codeBlocks: new Map(), tableData: new Map(), autoScroll: true, speakingMessageId: null,
   ttsRunId: 0, ttsPrefs: loadTtsPrefs(), ttsKeepAliveTimer: null,
   ttsPaused: false, ttsChunkIndex: 0, ttsChunkTotal: 0, ttsCurrentSnippet: '', ttsSearchCursor: 0,
-  ttsWordTimer: null, ttsWordFallbackUsed: false, ttsBoundarySeen: false,
+  ttsWordTimer: null, ttsWordFallbackUsed: false, ttsBoundarySeen: false, ttsLastScrollAt: 0,
   touchScrolling: false, scrollRafId: null, lastChatScrollTop: 0, isProgrammaticScroll: false,
   activeRecognition: null, voiceStopTimer: null, voiceSessionId: 0, voiceStopping: false,
   activePreviewUrl: null, uploading: [],
@@ -567,12 +567,16 @@ function scrollRectIntoChatView(rect) {
   if (!scroller || !rect || rect.height <= 0 || state.touchScrolling) return;
   const sRect = scroller.getBoundingClientRect();
   const topPad = 56;
-  const bottomPad = Math.max(76, sRect.height * 0.18);
+  const bottomPad = Math.max(88, sRect.height * 0.22);
   if (rect.bottom > sRect.bottom - bottomPad || rect.top < sRect.top + topPad) {
-    const targetTop = scroller.scrollTop + (rect.top - sRect.top) - sRect.height * 0.36;
+    const nowMs = Date.now();
+    // Avoid cancelling an in-flight smooth scroll on every spoken word.
+    if (nowMs - (state.ttsLastScrollAt || 0) < 420) return;
+    state.ttsLastScrollAt = nowMs;
+    const targetTop = scroller.scrollTop + (rect.top - sRect.top) - sRect.height * 0.34;
     state.isProgrammaticScroll = true;
     scroller.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
-    setTimeout(() => { state.isProgrammaticScroll = false; }, 350);
+    setTimeout(() => { state.isProgrammaticScroll = false; }, 400);
   }
 }
 
@@ -612,7 +616,7 @@ function locateChunkInBubble(bubble, chunkText) {
   if (matchIdx === -1) return null;
   const matchEnd = Math.min(flat.length, matchIdx + matchLen);
   state.ttsSearchCursor = matchIdx + Math.min(matchLen, chunkText.length);
-  return { nodes, flat, matchIdx, matchEnd };
+  return { nodes, flat, matchIdx, matchEnd, wordCursor: 0 };
 }
 
 function highlightSpeakingWord(messageId, chunkLoc, charIndex, charLength, wordText = '') {
@@ -621,7 +625,6 @@ function highlightSpeakingWord(messageId, chunkLoc, charIndex, charLength, wordT
   const bubble = row?.querySelector('.message-bubble');
   if (!bubble) return;
 
-  // Rebuild text map cleanly when using DOM <mark> fallback.
   const canUseCssHighlight = typeof CSS !== 'undefined' && Boolean(CSS.highlights) && typeof Highlight !== 'undefined';
   if (!canUseCssHighlight) unwrapWordMarks();
 
@@ -630,7 +633,23 @@ function highlightSpeakingWord(messageId, chunkLoc, charIndex, charLength, wordT
   let wordStart = -1;
   let wordEnd = -1;
 
-  if (typeof charIndex === 'number' && charIndex >= 0 && charIndex < chunkSlice.length) {
+  // Prefer matching wordText forward from wordCursor so stripped markdown and
+  // repeated words ("the", "is", "to") always track accurately forward.
+  const cleanWord = String(wordText || '').replace(/[^\p{L}\p{N}'’-]/gu, '');
+  if (cleanWord) {
+    const escaped = cleanWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const searchFrom = Math.max(0, Math.min(chunkLoc.wordCursor || 0, chunkSlice.length));
+    const re = new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'iu');
+    const m = re.exec(chunkSlice.slice(searchFrom));
+    if (m) {
+      wordStart = chunkLoc.matchIdx + searchFrom + m.index;
+      wordEnd = wordStart + m[0].length;
+      chunkLoc.wordCursor = searchFrom + m.index + m[0].length;
+    }
+  }
+
+  // Fallback to raw charIndex if wordText wasn't found.
+  if (wordStart === -1 && typeof charIndex === 'number' && charIndex >= 0 && charIndex < chunkSlice.length) {
     const localStart = chunkSlice.slice(charIndex).search(/\S/);
     if (localStart !== -1) {
       wordStart = chunkLoc.matchIdx + charIndex + localStart;
@@ -641,19 +660,7 @@ function highlightSpeakingWord(messageId, chunkLoc, charIndex, charLength, wordT
         const endMatch = rest.match(/^\S+/);
         wordEnd = wordStart + (endMatch ? endMatch[0].length : 1);
       }
-    }
-  }
-
-  // If charIndex didn't align (due to stripped markdown), locate wordText inside the chunk slice.
-  if (wordStart === -1 && wordText) {
-    const cleanWord = wordText.replace(/[^\p{L}\p{N}'’-]/gu, '');
-    if (cleanWord) {
-      const escaped = cleanWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const m = new RegExp(`\\b${escaped}\\b`, 'i').exec(chunkSlice);
-      if (m) {
-        wordStart = chunkLoc.matchIdx + m.index;
-        wordEnd = wordStart + m[0].length;
-      }
+      chunkLoc.wordCursor = Math.max(chunkLoc.wordCursor || 0, wordEnd - chunkLoc.matchIdx);
     }
   }
 
@@ -823,24 +830,23 @@ function scrollToBottom(force = false) {
   const panel = $('#chat-scroll');
   if (!panel) return;
   if (!force && (!state.autoScroll || state.touchScrolling)) return;
-  if (force) {
-    if (state.scrollRafId) { cancelAnimationFrame(state.scrollRafId); state.scrollRafId = null; }
+  const apply = () => {
     state.isProgrammaticScroll = true;
     panel.scrollTop = panel.scrollHeight;
     state.lastChatScrollTop = panel.scrollTop;
-    state.isProgrammaticScroll = false;
     updateScrollButton();
+    requestAnimationFrame(() => { state.isProgrammaticScroll = false; });
+  };
+  if (force) {
+    if (state.scrollRafId) { cancelAnimationFrame(state.scrollRafId); state.scrollRafId = null; }
+    apply();
     return;
   }
   if (state.scrollRafId) return;
   state.scrollRafId = requestAnimationFrame(() => {
     state.scrollRafId = null;
     if (!state.autoScroll || state.touchScrolling) return;
-    state.isProgrammaticScroll = true;
-    panel.scrollTop = panel.scrollHeight;
-    state.lastChatScrollTop = panel.scrollTop;
-    state.isProgrammaticScroll = false;
-    updateScrollButton();
+    apply();
   });
 }
 
@@ -1725,43 +1731,37 @@ function setView(view) {
   closeMobileSidebar();
 }
 
+const SIDEBAR_OPEN_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><rect x="3" y="3" width="6" height="18" rx="1" fill="currentColor" fill-opacity="0.22" stroke="none"/><line x1="9" y1="3" x2="9" y2="21"/><path d="m16 15-3-3 3-3"/></svg>';
+const SIDEBAR_CLOSED_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/><path d="m14 9 3 3-3 3"/></svg>';
+
+function syncSidebarButton(btn, isOpen, openLabel = 'Open sidebar', closeLabel = 'Collapse sidebar') {
+  if (!btn) return;
+  btn.setAttribute('aria-expanded', String(isOpen));
+  btn.setAttribute('aria-label', isOpen ? closeLabel : openLabel);
+  btn.title = isOpen ? closeLabel : openLabel;
+  btn.innerHTML = isOpen ? SIDEBAR_OPEN_SVG : SIDEBAR_CLOSED_SVG;
+}
+
 function openMobileSidebar() {
   closeModelPopover();
   closeEffortPopover();
   $('#sidebar').classList.add('open');
   $('#mobile-scrim').classList.add('show');
-  const openBtn = $('#open-sidebar');
-  if (openBtn) {
-    openBtn.setAttribute('aria-expanded', 'true');
-    openBtn.setAttribute('aria-label', 'Close sidebar');
-    openBtn.title = 'Close sidebar';
-  }
-  const closeBtn = $('#close-sidebar');
-  if (closeBtn) closeBtn.setAttribute('aria-expanded', 'true');
+  syncSidebarButton($('#open-sidebar'), true, 'Open sidebar', 'Close sidebar');
+  syncSidebarButton($('#close-sidebar'), true, 'Open sidebar', 'Close sidebar');
 }
 
 function closeMobileSidebar() {
   $('#sidebar').classList.remove('open');
   $('#mobile-scrim').classList.remove('show');
-  const openBtn = $('#open-sidebar');
-  if (openBtn) {
-    openBtn.setAttribute('aria-expanded', 'false');
-    openBtn.setAttribute('aria-label', 'Open sidebar');
-    openBtn.title = 'Open sidebar';
-  }
-  const closeBtn = $('#close-sidebar');
-  if (closeBtn) closeBtn.setAttribute('aria-expanded', 'false');
+  syncSidebarButton($('#open-sidebar'), false, 'Open sidebar', 'Close sidebar');
+  syncSidebarButton($('#close-sidebar'), false, 'Open sidebar', 'Close sidebar');
 }
 
 function toggleDesktopSidebar() {
   const shell = $('#app');
   const collapsed = shell.classList.toggle('sidebar-collapsed');
-  const btn = $('#toggle-sidebar');
-  if (btn) {
-    btn.setAttribute('aria-expanded', String(!collapsed));
-    btn.setAttribute('aria-label', collapsed ? 'Open sidebar' : 'Collapse sidebar');
-    btn.title = collapsed ? 'Open sidebar' : 'Collapse sidebar';
-  }
+  syncSidebarButton($('#toggle-sidebar'), !collapsed, 'Open sidebar', 'Collapse sidebar');
   localStorage.setItem('maw-sidebar-collapsed', String(collapsed));
 }
 
@@ -4775,12 +4775,7 @@ async function init() {
   applyTheme(localStorage.getItem('maw-theme') || 'dark');
   if (localStorage.getItem('maw-sidebar-collapsed') === 'true') {
     $('#app').classList.add('sidebar-collapsed');
-    const toggleBtn = $('#toggle-sidebar');
-    if (toggleBtn) {
-      toggleBtn.setAttribute('aria-expanded', 'false');
-      toggleBtn.setAttribute('aria-label', 'Open sidebar');
-      toggleBtn.title = 'Open sidebar';
-    }
+    syncSidebarButton($('#toggle-sidebar'), false, 'Open sidebar', 'Collapse sidebar');
   }
 
   // Handle OAuth redirect query notices.

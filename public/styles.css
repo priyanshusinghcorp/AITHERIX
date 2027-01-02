@@ -766,13 +766,12 @@ svg { display: block; flex-shrink: 0; }
 /* Chat messages and welcome screen */
 .chat-stage { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .chat-scroll {
-  overflow-anchor: none;
-  overscroll-behavior-y: contain;
-  -webkit-overflow-scrolling: touch;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overflow-anchor: none;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
   padding: 24px 24px 16px;
 }
 .messages {
@@ -1459,11 +1458,6 @@ svg { display: block; flex-shrink: 0; }
 .send-button svg { width: 18px; height: 18px; }
 .send-button:hover { transform: translateY(-1px); filter: brightness(1.06); }
 .send-button.stop-mode { background: var(--red) !important; color: #fff !important; box-shadow: 0 6px 18px rgba(201, 59, 51, 0.32); }
-.sidebar-toggle-btn .icon-sidebar-open { display: none; }
-.sidebar-toggle-btn .icon-sidebar-close { display: block; }
-.sidebar-toggle-btn[aria-expanded="false"] .icon-sidebar-open { display: block; }
-.sidebar-toggle-btn[aria-expanded="false"] .icon-sidebar-close { display: none; }
-
 .composer-footnote {
   display: flex;
   align-items: center;
@@ -2163,10 +2157,7 @@ mark.tts-word-mark {
 
 /* Responsive layout */
 @media (min-width: 1500px) {
-  .chat-scroll {
-  overflow-anchor: none;
-  overscroll-behavior-y: contain;
-  -webkit-overflow-scrolling: touch; padding-inline: max(30px, calc((100% - 960px) / 2)); }
+  .chat-scroll { padding-inline: max(30px, calc((100% - 960px) / 2)); }
   .composer-zone { width: min(920px, calc(100% - 60px)); }
 }
 
@@ -2345,9 +2336,6 @@ mark.tts-word-mark {
   overflow-anchor: none;
   overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
-  -webkit-overflow-scrolling: touch;
-  overflow-anchor: auto;
-  overscroll-behavior-y: contain;
 }
 .message-row {
   animation: none;
