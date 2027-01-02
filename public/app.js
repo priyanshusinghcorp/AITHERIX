@@ -3213,7 +3213,7 @@ function showModal(title, description, content, actionLabel, onAction, options =
     ? `<button type="button" class="subtle-button danger-text left-action" id="modal-left-action">${escapeHtml(options.leftAction.label)}</button>`
     : '';
   const headHtml = options.hideHeader
-    ? `<div class="modal-head modal-head-compact"><div></div><button type="button" class="modal-close" id="modal-close" aria-label="Close modal">×</button></div>`
+    ? ''
     : `<div class="modal-head">
       <div><h2 id="modal-title">${escapeHtml(title)}</h2>${description ? `<p>${escapeHtml(description)}</p>` : ''}</div>
       <button type="button" class="modal-close" id="modal-close" aria-label="Close modal">×</button>
@@ -3233,7 +3233,7 @@ function showModal(title, description, content, actionLabel, onAction, options =
     options.onCancel?.();
   };
   modalCloseFn = close;
-  $('#modal-close').onclick = close;
+  $('#modal-close')?.addEventListener('click', close);
   $('#modal-cancel')?.addEventListener('click', close);
   if (options.leftAction) {
     $('#modal-left-action')?.addEventListener('click', async () => {
@@ -4731,7 +4731,13 @@ async function showGlobalSearchModal() {
     '',
     '',
     `<div>
-      <input id="gs-input" class="modal-input" type="search" placeholder="Search chats, messages, or files…" style="width:100%" autocomplete="off" />
+      <div class="gs-top-row">
+        <div class="gs-input-wrap">
+          <input id="gs-input" class="modal-input gs-input" type="text" placeholder="Search chats, messages, or files…" autocomplete="off" />
+          <button type="button" id="gs-clear-btn" class="gs-clear-btn hidden" aria-label="Clear search">Clear</button>
+        </div>
+        <button type="button" class="modal-close" id="modal-close" aria-label="Close modal">×</button>
+      </div>
       <div class="gs-filter-tabs" role="tablist" aria-label="Filter search results">
         <button type="button" class="gs-filter-tab active" data-gs-filter="all">All</button>
         <button type="button" class="gs-filter-tab" data-gs-filter="chats">Chats</button>
@@ -4745,7 +4751,15 @@ async function showGlobalSearchModal() {
     { hideCancel: true, hideHeader: true }
   );
   const inp = $('#gs-input');
+  const clearBtn = $('#gs-clear-btn');
   const resEl = $('#gs-results');
+  clearBtn?.addEventListener('click', () => {
+    if (inp) {
+      inp.value = '';
+      inp.dispatchEvent(new Event('input'));
+      inp.focus();
+    }
+  });
   let timer = null;
   let activeFilter = 'all';
   let lastData = null;
@@ -4834,6 +4848,7 @@ async function showGlobalSearchModal() {
   inp?.addEventListener('input', () => {
     clearTimeout(timer);
     const q = inp.value.trim();
+    clearBtn?.classList.toggle('hidden', !inp.value.length);
     lastQuery = q;
     if (q.length < 2) {
       lastData = null;

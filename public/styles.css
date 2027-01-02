@@ -624,16 +624,27 @@ svg { display: block; flex-shrink: 0; }
 
 .topbar {
   flex-shrink: 0;
+  position: relative;
   min-height: 58px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   padding: 0 22px;
-  border-bottom: 1px solid var(--border);
-  background: var(--glass);
+  border-bottom: 0;
+  background: var(--bg);
   backdrop-filter: blur(16px);
   z-index: 20;
+}
+.topbar::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -18px;
+  height: 18px;
+  background: linear-gradient(to bottom, var(--bg), transparent);
+  pointer-events: none;
 }
 .topbar-left, .topbar-actions, .breadcrumb { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .breadcrumb { font-size: 13.5px; gap: 8px; }
@@ -1461,18 +1472,19 @@ svg { display: block; flex-shrink: 0; }
 .send-button.stop-mode { background: var(--red) !important; color: #fff !important; box-shadow: 0 6px 18px rgba(201, 59, 51, 0.32); }
 .topbar {
   height: 58px;
-  overflow: hidden;
-  transition: height 0.2s ease, min-height 0.2s ease, opacity 0.18s ease, border-bottom-width 0.2s ease;
+  overflow: visible;
+  transition: height 0.2s ease, min-height 0.2s ease, opacity 0.18s ease;
 }
 .topbar.topbar-hidden {
   height: 0;
   min-height: 0;
   padding-top: 0;
   padding-bottom: 0;
-  border-bottom-width: 0;
+  overflow: hidden;
   opacity: 0;
   pointer-events: none;
 }
+.topbar.topbar-hidden::after { opacity: 0; }
 
 /* Sort-by menu on RECENT CHATS */
 .chat-sort-wrap {
@@ -1522,6 +1534,39 @@ svg { display: block; flex-shrink: 0; }
 .chat-sort-item.active .sort-check { opacity: 1; }
 
 /* Upgraded Global Search modal results */
+.gs-top-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.gs-input-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+.gs-input {
+  width: 100%;
+  padding-right: 54px;
+}
+.gs-clear-btn {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 4px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.gs-clear-btn:hover {
+  color: var(--text);
+  background: var(--panel-3);
+}
+.gs-clear-btn.hidden { display: none; }
 .gs-filter-tabs {
   display: flex;
   gap: 6px;
