@@ -3616,7 +3616,7 @@ async function showSettings(initialTab = 'keys') {
       saveByokKeys(state.byokKeys);
       await refreshHealth();
       await loadModels(state.selectedProvider, true);
-      const pill = modal.querySelector(`[data-byok-status="${p}"]`);
+      const pill = modal.querySelector(`[data-byok-status="${CSS.escape(p)}"]`);
       if (pill) {
         pill.className = 'status-pill ready';
         pill.textContent = p === 'custom' ? 'Active' : (draft.prefer ? 'Your key active' : 'Fallback key ready');
@@ -3641,7 +3641,7 @@ async function showSettings(initialTab = 'keys') {
   modal.querySelectorAll('[data-byok-test]').forEach(btn => {
     btn.addEventListener('click', async () => {
       const p = btn.dataset.byokTest;
-      const resEl = modal.querySelector(`[data-byok-result="${p}"]`);
+      const resEl = modal.querySelector(`[data-byok-result="${CSS.escape(p)}"]`);
       const tempByok = { ...getByokPayload() };
       if (p !== 'cloudflare') {
         const draft = readProviderDraft(p);
@@ -4419,17 +4419,19 @@ async function loadVaultSection(modal) {
       btn.addEventListener('click', async () => {
         const ok = await confirmModal('Delete saved API key?', 'This encrypted key will be permanently removed from your vault.', 'Delete', true);
         if (!ok) return;
-        await api(`/api/vault/${btn.dataset.vaultDel}`, { method: 'DELETE' });
-        toast('API key deleted.');
-        await refreshHealth();
-        await loadVaultSection(modal);
+        try {
+          await api(`/api/vault/${encodeURIComponent(btn.dataset.vaultDel)}`, { method: 'DELETE' });
+          toast('API key deleted.');
+          await refreshHealth();
+          await loadVaultSection(modal);
+        } catch (err) { toast(err.message, 'error'); }
       });
     });
 
     host.querySelectorAll('[data-vault-test]').forEach(btn => {
       btn.addEventListener('click', async () => {
         const vid = btn.dataset.vaultTest;
-        const resEl = host.querySelector(`[data-vault-result="${vid}"]`);
+        const resEl = host.querySelector(`[data-vault-result="${CSS.escape(vid)}"]`);
         if (resEl) { resEl.className = 'byok-test-result'; resEl.textContent = 'Testing…'; }
         try {
           const r = await api('/api/providers/test', {
@@ -4532,18 +4534,22 @@ async function loadModelsSection(modal) {
     });
     host.querySelectorAll('[data-cmodel-toggle]').forEach(btn => {
       btn.addEventListener('click', async () => {
-        const next = btn.dataset.enabled !== '1';
-        await api(`/api/custom-models/${btn.dataset.cmodelToggle}`, { method: 'PATCH', body: JSON.stringify({ enabled: next }) });
-        await loadModelsSection(modal);
-        await loadModels(state.selectedProvider, true);
+        try {
+          const next = btn.dataset.enabled !== '1';
+          await api(`/api/custom-models/${encodeURIComponent(btn.dataset.cmodelToggle)}`, { method: 'PATCH', body: JSON.stringify({ enabled: next }) });
+          await loadModelsSection(modal);
+          await loadModels(state.selectedProvider, true);
+        } catch (err) { toast(err.message, 'error'); }
       });
     });
     host.querySelectorAll('[data-cmodel-del]').forEach(btn => {
       btn.addEventListener('click', async () => {
-        await api(`/api/custom-models/${btn.dataset.cmodelDel}`, { method: 'DELETE' });
-        toast('Model removed.');
-        await loadModelsSection(modal);
-        await loadModels(state.selectedProvider, true);
+        try {
+          await api(`/api/custom-models/${encodeURIComponent(btn.dataset.cmodelDel)}`, { method: 'DELETE' });
+          toast('Model removed.');
+          await loadModelsSection(modal);
+          await loadModels(state.selectedProvider, true);
+        } catch (err) { toast(err.message, 'error'); }
       });
     });
   } catch (err) {
@@ -4621,9 +4627,11 @@ async function loadSecuritySection(modal) {
     });
     host.querySelectorAll('[data-revoke-session]').forEach(btn => {
       btn.addEventListener('click', async () => {
-        await api(`/api/auth/sessions/${btn.dataset.revokeSession}`, { method: 'DELETE' });
-        toast('Session revoked.');
-        loadSecuritySection(modal);
+        try {
+          await api(`/api/auth/sessions/${encodeURIComponent(btn.dataset.revokeSession)}`, { method: 'DELETE' });
+          toast('Session revoked.');
+          loadSecuritySection(modal);
+        } catch (err) { toast(err.message, 'error'); }
       });
     });
     host.querySelector('#sec-logout-all')?.addEventListener('click', async () => {
