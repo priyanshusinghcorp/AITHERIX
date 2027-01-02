@@ -615,6 +615,7 @@ svg { display: block; flex-shrink: 0; }
 
 /* Topbar and workspace tabs */
 .main-panel {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -784,7 +785,7 @@ svg { display: block; flex-shrink: 0; }
   overflow-anchor: none;
   overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
-  padding: 24px 24px 16px;
+  padding: 74px 24px 16px;
 }
 .messages {
   max-width: 840px;
@@ -1471,16 +1472,28 @@ svg { display: block; flex-shrink: 0; }
 .send-button:hover { transform: translateY(-1px); filter: brightness(1.06); }
 .send-button.stop-mode { background: var(--red) !important; color: #fff !important; box-shadow: 0 6px 18px rgba(201, 59, 51, 0.32); }
 .topbar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
   height: 58px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 22px;
+  border-bottom: 0;
+  background: var(--bg);
+  backdrop-filter: blur(16px);
+  z-index: 20;
   overflow: visible;
-  transition: height 0.2s ease, min-height 0.2s ease, opacity 0.18s ease;
+  transform: translateY(0);
+  opacity: 1;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
+  will-change: transform, opacity;
 }
 .topbar.topbar-hidden {
-  height: 0;
-  min-height: 0;
-  padding-top: 0;
-  padding-bottom: 0;
-  overflow: hidden;
+  transform: translateY(-100%);
   opacity: 0;
   pointer-events: none;
 }

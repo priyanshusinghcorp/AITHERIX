@@ -161,7 +161,7 @@ const state = {
   ttsRunId: 0, ttsPrefs: loadTtsPrefs(), ttsKeepAliveTimer: null,
   ttsPaused: false, ttsChunkIndex: 0, ttsChunkTotal: 0, ttsCurrentSnippet: '', ttsSearchCursor: 0,
   ttsWordTimer: null, ttsWordFallbackUsed: false, ttsBoundarySeen: false, ttsLastScrollAt: 0,
-  touchScrolling: false, scrollRafId: null, lastChatScrollTop: 0, isProgrammaticScroll: false,
+  touchScrolling: false, scrollRafId: null, lastChatScrollTop: 0, isProgrammaticScroll: false, lastTopbarToggleAt: 0,
   activeRecognition: null, voiceStopTimer: null, voiceSessionId: 0, voiceStopping: false,
   activePreviewUrl: null, uploading: [],
   capFilter: 'all', byokKeys: loadByokKeys(),
@@ -5217,14 +5217,22 @@ $('#chat-scroll')?.addEventListener('scroll', () => {
   const panel = $('#chat-scroll');
   if (!panel) return;
   const curTop = panel.scrollTop;
+  const maxScroll = Math.max(0, panel.scrollHeight - panel.clientHeight);
   const delta = curTop - state.lastChatScrollTop;
   const topbar = $('.topbar');
   if (topbar && state.view === 'chat') {
+    const nowMs = Date.now();
     if (curTop <= 24) {
       topbar.classList.remove('topbar-hidden');
-    } else if (!state.isProgrammaticScroll) {
-      if (delta > 6 && curTop > 72) topbar.classList.add('topbar-hidden');
-      else if (delta < -4) topbar.classList.remove('topbar-hidden');
+      state.lastTopbarToggleAt = nowMs;
+    } else if (!state.isProgrammaticScroll && curTop < maxScroll - 8 && (nowMs - (state.lastTopbarToggleAt || 0) > 180)) {
+      if (delta > 16 && curTop > 90 && !topbar.classList.contains('topbar-hidden')) {
+        topbar.classList.add('topbar-hidden');
+        state.lastTopbarToggleAt = nowMs;
+      } else if (delta < -16 && topbar.classList.contains('topbar-hidden')) {
+        topbar.classList.remove('topbar-hidden');
+        state.lastTopbarToggleAt = nowMs;
+      }
     }
   }
   if (!state.isProgrammaticScroll) {
