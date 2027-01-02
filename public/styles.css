@@ -600,7 +600,7 @@ svg { display: block; flex-shrink: 0; }
   justify-content: space-between;
   gap: 12px;
   padding: 0 18px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 0;
   background: var(--bg);
   z-index: 20;
   opacity: 1;
