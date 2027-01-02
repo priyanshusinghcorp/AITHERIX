@@ -4730,7 +4730,7 @@ async function showGlobalSearchModal() {
   showModal(
     '',
     '',
-    `<div>
+    `<div class="gs-modal-wrap">
       <div class="gs-top-row">
         <div class="gs-input-wrap">
           <input id="gs-input" class="modal-input gs-input" type="text" placeholder="Search chats, messages, or files…" autocomplete="off" />
@@ -4746,7 +4746,7 @@ async function showGlobalSearchModal() {
       </div>
       <div id="gs-results" class="gs-results-scroll"><p class="tiny muted">Start typing to search your workspace.</p></div>
     </div>`,
-    'Close',
+    '',
     async close => close(),
     { hideCancel: true, hideHeader: true }
   );
@@ -5252,6 +5252,15 @@ $('#chat-scroll')?.addEventListener('touchend', () => {
 $('#chat-scroll')?.addEventListener('touchcancel', () => {
   state.touchScrolling = false;
 }, { passive: true });
+$('#chat-scroll')?.addEventListener('click', event => {
+  if (state.view !== 'chat') return;
+  if (event.target.closest('button, a, input, textarea, select, label, pre, code, .code-block, .md-table-block, .file-card, .generated-image-card, .error-action-card, summary')) return;
+  const sel = window.getSelection?.();
+  if (sel && sel.toString().trim().length > 0) return;
+  const topbar = $('.topbar');
+  if (topbar) topbar.classList.toggle('topbar-hidden');
+});
+
 $('#scroll-bottom-btn')?.addEventListener('click', () => {
   state.autoScroll = true;
   scrollToBottom(true);

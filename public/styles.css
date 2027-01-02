@@ -1700,7 +1700,56 @@ mark.gs-hl {
   border-bottom: 0;
   justify-content: flex-end;
 }
-.workspace-heading { margin-top: 2px; }
+.workspace-heading {
+  margin-top: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.workspace-heading #global-search-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+.workspace-heading #global-search-btn:hover {
+  color: var(--text);
+  background: var(--panel-3);
+  border-color: var(--border);
+}
+.workspace-heading #global-search-btn svg { width: 13.5px; height: 13.5px; }
+
+.gs-modal-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.gs-modal-wrap .gs-top-row {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.gs-modal-wrap .gs-input {
+  border: 0;
+  background: transparent;
+  padding: 8px 54px 8px 4px;
+  font-size: 14px;
+  box-shadow: none !important;
+}
+.gs-modal-wrap .gs-input:focus {
+  outline: none;
+  border: 0;
+}
+.gs-modal-wrap .gs-results-scroll {
+  margin-top: 8px;
+  padding-right: 2px;
+}
+.gs-modal-wrap ~ .modal-actions:empty,
+#modal-card:has(.gs-modal-wrap) .modal-actions {
+  display: none;
+}
 
 .composer-footnote {
   display: flex;
@@ -1851,7 +1900,7 @@ mark.tts-word-mark {
   align-items: center;
   text-align: center;
   padding: 8px 16px calc(8px + env(safe-area-inset-bottom));
-  border-top: 1px solid var(--border);
+  border-top: 0;
   color: var(--muted-2);
   font-size: 11.5px;
 }
