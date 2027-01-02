@@ -209,6 +209,26 @@
       </header>
 
       <section id="chat-view" class="view chat-view">
+        <div id="tts-player-bar" class="tts-player-bar hidden" role="region" aria-label="Read aloud playback controls">
+          <div class="tts-eq" aria-hidden="true"><i></i><i></i><i></i></div>
+          <div class="tts-player-meta">
+            <strong id="tts-player-title">Reading aloud</strong>
+            <small id="tts-player-snippet" class="tts-player-snippet"></small>
+          </div>
+          <span id="tts-player-progress" class="tts-player-progress"></span>
+          <div class="tts-player-actions">
+            <button type="button" id="tts-jump-btn" class="tts-ctrl-btn" title="Jump to message" aria-label="Jump to message being read">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12l7 7 7-7"/></svg>
+            </button>
+            <button type="button" id="tts-pause-btn" class="tts-ctrl-btn" title="Pause reading" aria-label="Pause reading">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+            </button>
+            <button type="button" id="tts-stop-btn" class="tts-ctrl-btn tts-stop-btn" title="Stop reading" aria-label="Stop reading">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>
+              <span>Stop</span>
+            </button>
+          </div>
+        </div>
         <div class="chat-stage">
           <div id="chat-scroll" class="chat-scroll">
             <div id="messages" class="messages"></div>
@@ -220,7 +240,7 @@
             <div class="drop-overlay-inner">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
               <strong>Drop files to attach</strong>
-              <span>Code, text, PDF, DOCX, or images up to 8 MB</span>
+              <span>Code, text, PDF, DOCX, ZIP, or images up to 8 MB</span>
             </div>
           </div>
         </div>
@@ -285,7 +305,7 @@
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
                   <span class="tool-label" id="attach-label">Attach</span>
                 </label>
-                <input id="file-input" type="file" multiple hidden accept=".txt,.md,.markdown,.json,.csv,.tsv,.html,.htm,.css,.js,.jsx,.ts,.tsx,.mjs,.py,.java,.c,.cpp,.h,.cs,.go,.rs,.php,.rb,.sh,.sql,.yaml,.yml,.toml,.xml,.svg,.env,.log,.pdf,.docx,.png,.jpg,.jpeg,.webp,.gif" />
+                <input id="file-input" type="file" multiple hidden accept=".txt,.md,.markdown,.json,.csv,.tsv,.html,.htm,.css,.scss,.less,.js,.jsx,.ts,.tsx,.mjs,.cjs,.vue,.svelte,.astro,.py,.java,.c,.cpp,.h,.hpp,.cs,.go,.rs,.php,.rb,.sh,.bat,.ps1,.sql,.yaml,.yml,.toml,.ini,.conf,.cfg,.xml,.svg,.env,.log,.pdf,.docx,.zip,application/zip,application/x-zip-compressed,.png,.jpg,.jpeg,.webp,.gif" />
                 <button type="button" class="model-picker-btn" id="model-picker-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="model-popover" title="Choose AI provider and model">
                   <span class="model-summary-dot" id="model-picker-dot"></span>
                   <span class="model-picker-text" id="model-picker-label">Select model</span>
@@ -307,7 +327,10 @@
               </div>
             </div>
           </form>
-          <div class="composer-footnote">AITHERIX can auto-handoff on limits or large requests (413). Attaching an image switches to a vision-capable model automatically.</div>
+          <div class="composer-footnote">
+            <span>AITHERIX can auto-handoff on limits or large requests (413). Attaching ZIPs unpacks them automatically.</span>
+            <span id="composer-char-count" class="composer-char-count hidden"></span>
+          </div>
         </div>
       </section>
 

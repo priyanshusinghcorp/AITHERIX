@@ -44,6 +44,16 @@ const EXT_MIME_MAP = {
   toml: 'text/plain; charset=utf-8',
   ini: 'text/plain; charset=utf-8',
   env: 'text/plain; charset=utf-8',
+  bat: 'text/plain; charset=utf-8',
+  ps1: 'text/plain; charset=utf-8',
+  scss: 'text/css; charset=utf-8',
+  less: 'text/css; charset=utf-8',
+  vue: 'text/plain; charset=utf-8',
+  svelte: 'text/plain; charset=utf-8',
+  astro: 'text/plain; charset=utf-8',
+  conf: 'text/plain; charset=utf-8',
+  cfg: 'text/plain; charset=utf-8',
+  gitignore: 'text/plain; charset=utf-8',
 };
 
 const ALLOWED_CONTENT_TYPE_RE = /^(application\/(pdf|zip|json|xml|javascript|sql)|text\/(plain|markdown|html|css|javascript|csv|tab-separated-values|xml)|image\/svg\+xml)(\s*;\s*charset=utf-8)?$/i;
@@ -206,6 +216,159 @@ export function generateZipBytes(entries) {
   ev.setUint16(20, 0, true);                // comment length
 
   return concatUint8Arrays([...localChunks, centralDir, eocd]);
+}
+
+// ZIP reader (STORE + DEFLATE via Web Streams DecompressionStream)
+const ZIP_BINARY_EXT_RE = /\.(png|jpe?g|gif|webp|ico|bmp|tiff?|mp[34]|wav|ogg|webm|mov|avi|pdf|zip|gz|tar|rar|7z|woff2?|ttf|otf|eot|exe|dll|so|dylib|bin|class|pyc|db|sqlite3?)$/i;
+
+async function inflateRawBytes(compressedBytes, maxBytes) {
+  if (typeof DecompressionStream === 'undefined') {
+    throw new Error('DEFLATE decompression is not available in this runtime.');
+  }
+  const ds = new DecompressionStream('deflate-raw');
+  const writer = ds.writable.getWriter();
+  const writePromise = writer.write(compressedBytes).then(() => writer.close());
+  const reader = ds.readable.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error('Entry exceeds decompression limit.');
+      }
+      chunks.push(value);
+    }
+    await writePromise;
+  } catch (err) {
+    await writer.abort(err).catch(() => {});
+    throw err;
+  }
+  return concatUint8Arrays(chunks);
+}
+
+function looksBinaryBytes(bytes) {
+  const sampleLen = Math.min(bytes.byteLength, 2048);
+  let suspicious = 0;
+  for (let i = 0; i < sampleLen; i++) {
+    const b = bytes[i];
+    if (b === 0) return true;
+    if (b < 0x09 || (b > 0x0d && b < 0x20)) suspicious++;
+  }
+  return sampleLen > 0 && suspicious / sampleLen > 0.12;
+}
+
+export async function extractZipEntries(inputBytes, {
+  maxEntries = 60,
+  maxEntryBytes = 400 * 1024,
+  maxTotalBytes = 2 * 1024 * 1024,
+} = {}) {
+  const bytes = inputBytes instanceof Uint8Array ? inputBytes : new Uint8Array(inputBytes);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const decoder = new TextDecoder('utf-8', { fatal: false });
+
+  // Locate End of Central Directory (PK\x05\x06) scanning backward from EOF.
+  let eocdOffset = -1;
+  const minEocd = Math.max(0, bytes.byteLength - 65557);
+  for (let i = bytes.byteLength - 22; i >= minEocd; i--) {
+    if (view.getUint32(i, true) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset === -1) {
+    throw new Error('Not a valid ZIP archive (missing end-of-central-directory record).');
+  }
+
+  const totalEntries = view.getUint16(eocdOffset + 10, true);
+  const cdOffset = view.getUint32(eocdOffset + 16, true);
+  const entries = [];
+  let cursor = cdOffset;
+  let totalReadBytes = 0;
+  let skippedBinary = 0;
+  let truncated = false;
+
+  for (let i = 0; i < totalEntries; i++) {
+    if (cursor + 46 > bytes.byteLength) break;
+    if (view.getUint32(cursor, true) !== 0x02014b50) break;
+
+    const method = view.getUint16(cursor + 10, true);
+    const compSize = view.getUint32(cursor + 20, true);
+    const uncompSize = view.getUint32(cursor + 24, true);
+    const nameLen = view.getUint16(cursor + 28, true);
+    const extraLen = view.getUint16(cursor + 30, true);
+    const commentLen = view.getUint16(cursor + 32, true);
+    const localHeaderOffset = view.getUint32(cursor + 42, true);
+
+    const rawName = decoder.decode(bytes.subarray(cursor + 46, cursor + 46 + nameLen));
+    cursor += 46 + nameLen + extraLen + commentLen;
+
+    // Skip directories and macOS metadata junk.
+    if (!rawName || rawName.endsWith('/') || rawName.startsWith('__MACOSX/') || rawName.endsWith('/.DS_Store') || rawName === '.DS_Store') {
+      continue;
+    }
+    const cleanPath = sanitizeArchivePath(rawName, `entry-${i + 1}.txt`);
+    if (entries.length >= maxEntries) {
+      truncated = true;
+      continue;
+    }
+    if (ZIP_BINARY_EXT_RE.test(cleanPath) || uncompSize > maxEntryBytes) {
+      skippedBinary++;
+      entries.push({ name: cleanPath, content: '', size: uncompSize, binary: true, skipped: uncompSize > maxEntryBytes ? 'too_large' : 'binary' });
+      continue;
+    }
+    if (totalReadBytes + uncompSize > maxTotalBytes) {
+      truncated = true;
+      entries.push({ name: cleanPath, content: '', size: uncompSize, binary: false, skipped: 'budget' });
+      continue;
+    }
+    if (localHeaderOffset + 30 > bytes.byteLength || view.getUint32(localHeaderOffset, true) !== 0x04034b50) {
+      continue;
+    }
+    const localNameLen = view.getUint16(localHeaderOffset + 26, true);
+    const localExtraLen = view.getUint16(localHeaderOffset + 28, true);
+    const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
+    const dataEnd = dataStart + compSize;
+    if (dataEnd > bytes.byteLength) continue;
+
+    const compSlice = bytes.subarray(dataStart, dataEnd);
+    let dataBytes = null;
+    try {
+      if (method === 0) {
+        dataBytes = compSlice;
+      } else if (method === 8) {
+        dataBytes = await inflateRawBytes(compSlice, maxEntryBytes);
+      } else {
+        skippedBinary++;
+        entries.push({ name: cleanPath, content: '', size: uncompSize, binary: true, skipped: `method_${method}` });
+        continue;
+      }
+    } catch {
+      skippedBinary++;
+      entries.push({ name: cleanPath, content: '', size: uncompSize, binary: true, skipped: 'decompress_error' });
+      continue;
+    }
+
+    if (looksBinaryBytes(dataBytes)) {
+      skippedBinary++;
+      entries.push({ name: cleanPath, content: '', size: dataBytes.byteLength, binary: true, skipped: 'binary' });
+      continue;
+    }
+
+    totalReadBytes += dataBytes.byteLength;
+    entries.push({
+      name: cleanPath,
+      content: decoder.decode(dataBytes),
+      size: dataBytes.byteLength,
+      binary: false,
+      skipped: '',
+    });
+  }
+
+  return { entries, totalEntries, totalReadBytes, skippedBinary, truncated };
 }
 
 // PDF 1.4 Generator (Type1 Helvetica/Bold/Courier, multi-page)
@@ -580,10 +743,10 @@ export function buildGeneratedFile({ name, content = '', format = '', contentTyp
 
 function parseAttributes(attrString) {
   const attrs = {};
-  const re = /([a-zA-Z_][a-zA-Z0-9_-]*)\s*=\s*"([^"]*)"/g;
+  const re = /([a-zA-Z_][a-zA-Z0-9_-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
   let m;
   while ((m = re.exec(String(attrString || ''))) !== null) {
-    attrs[m[1].toLowerCase()] = m[2];
+    attrs[m[1].toLowerCase()] = m[2] ?? m[3] ?? '';
   }
   return attrs;
 }
@@ -593,7 +756,7 @@ export function parseGeneratedFileBlocks(replyText) {
   const specs = [];
 
   // Primary format: <<<AITHERIX_FILE name="..." format="..." title="...">>> ... <<<END_AITHERIX_FILE>>>
-  const tagRe = /<<<AITHERIX_FILE\s+([^>]+)>>>\r?\n([\s\S]*?)<<<END_AITHERIX_FILE>>>/g;
+  const tagRe = /<<<\s*AITHERIX_FILE\s+([^>]+)>>>\s*\r?\n?([\s\S]*?)<<<\s*END_AITHERIX_FILE\s*>>>/gi;
   let cleaned = raw.replace(tagRe, (match, attrStr, body) => {
     const attrs = parseAttributes(attrStr);
     const name = attrs.name || '';
@@ -609,7 +772,7 @@ export function parseGeneratedFileBlocks(replyText) {
   });
 
   // Fallback format: ```aitherix-file\n{...}\n```
-  const jsonFenceRe = /```aitherix-file\s*\r?\n([\s\S]*?)```/g;
+  const jsonFenceRe = /```aitherix-file\s*\r?\n([\s\S]*?)```/gi;
   cleaned = cleaned.replace(jsonFenceRe, (match, jsonBody) => {
     try {
       const parsed = JSON.parse(String(jsonBody || '').trim());
@@ -627,6 +790,24 @@ export function parseGeneratedFileBlocks(replyText) {
       return match;
     }
   });
+
+  // Recover a trailing unclosed <<<AITHERIX_FILE ...>>> block if the model hit max tokens.
+  if (/<<<\s*AITHERIX_FILE\s+/i.test(cleaned)) {
+    const openRe = /<<<\s*AITHERIX_FILE\s+([^>]+)>>>\s*\r?\n?([\s\S]*)$/i;
+    cleaned = cleaned.replace(openRe, (match, attrStr, body) => {
+      const attrs = parseAttributes(attrStr);
+      const name = attrs.name || '';
+      if (!name || !String(body || '').trim()) return match;
+      specs.push({
+        name,
+        format: attrs.format || getExtension(name) || 'txt',
+        title: attrs.title || '',
+        contentType: attrs.type || '',
+        content: String(body || '').replace(/\r?\n$/, ''),
+      });
+      return '';
+    });
+  }
 
   cleaned = cleaned.replace(/\n{3,}/g, '\n\n').trim();
   if (!cleaned && specs.length) {

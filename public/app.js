@@ -157,6 +157,7 @@ const state = {
   memoryDirty: false, attached: [], checkpoints: [], sending: false, abortController: null,
   chatSearch: '', codeBlocks: new Map(), tableData: new Map(), autoScroll: true, speakingMessageId: null,
   ttsRunId: 0, ttsPrefs: loadTtsPrefs(), ttsKeepAliveTimer: null,
+  ttsPaused: false, ttsChunkIndex: 0, ttsChunkTotal: 0, ttsCurrentSnippet: '', ttsSearchCursor: 0,
   activeRecognition: null, voiceStopTimer: null, voiceSessionId: 0, voiceStopping: false,
   activePreviewUrl: null, uploading: [],
   capFilter: 'all', byokKeys: loadByokKeys(),
@@ -500,14 +501,170 @@ function updateReadAloudButtons() {
   });
 }
 
+function clearSpeakingHighlight() {
+  if (typeof CSS !== 'undefined' && CSS.highlights) {
+    try { CSS.highlights.delete('tts-active'); } catch { /* ignore */ }
+  }
+  $$('.tts-speaking-row').forEach(el => el.classList.remove('tts-speaking-row'));
+}
+
+function highlightSpeakingChunk(messageId, chunkText) {
+  clearSpeakingHighlight();
+  if (!messageId || !chunkText) return;
+  const row = document.querySelector(`[data-message-id="${CSS.escape(messageId)}"]`);
+  if (!row) return;
+  row.classList.add('tts-speaking-row');
+  const bubble = row.querySelector('.message-bubble');
+  if (!bubble) return;
+
+  // Build a flat text map across text nodes (skipping code blocks stripped from speech).
+  const walker = document.createTreeWalker(bubble, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_SKIP;
+      if (node.parentElement?.closest('pre, .code-block, .md-table-toolbar')) return NodeFilter.FILTER_REJECT;
+      return NodeFilter.FILTER_ACCEPT;
+    },
+  });
+
+  const nodes = [];
+  let flat = '';
+  let node;
+  while ((node = walker.nextNode())) {
+    const val = node.nodeValue;
+    nodes.push({ node, start: flat.length, end: flat.length + val.length });
+    flat += val;
+  }
+  if (!flat) return;
+
+  const normalizeForSearch = s => s.replace(/\s+/g, ' ').trim().toLowerCase();
+  const needleFull = normalizeForSearch(chunkText);
+  if (!needleFull) return;
+  // Probe progressively shorter prefixes so slight punctuation differences still match.
+  const probes = [
+    needleFull.slice(0, 64),
+    needleFull.slice(0, 36),
+    needleFull.split(' ').slice(0, 5).join(' '),
+  ].filter(p => p.length >= 6);
+
+  const flatLower = flat.toLowerCase();
+  const cursor = Math.max(0, Math.min(state.ttsSearchCursor || 0, flatLower.length));
+  let matchIdx = -1;
+  let matchLen = 0;
+
+  for (const probe of probes) {
+    const compact = probe.replace(/\s+/g, ' ');
+    const escaped = compact.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+');
+    const re = new RegExp(escaped, 'i');
+    const fromCursor = re.exec(flat.slice(cursor));
+    if (fromCursor) {
+      matchIdx = cursor + fromCursor.index;
+      matchLen = Math.min(flat.length - matchIdx, Math.max(fromCursor[0].length, chunkText.length));
+      break;
+    }
+    const fromStart = re.exec(flat);
+    if (fromStart) {
+      matchIdx = fromStart.index;
+      matchLen = Math.min(flat.length - matchIdx, Math.max(fromStart[0].length, chunkText.length));
+      break;
+    }
+  }
+
+  if (matchIdx === -1) {
+    row.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    return;
+  }
+
+  state.ttsSearchCursor = matchIdx + Math.min(matchLen, chunkText.length);
+  const matchEnd = Math.min(flat.length, matchIdx + matchLen);
+  const startEntry = nodes.find(n => n.end > matchIdx);
+  const endEntry = [...nodes].reverse().find(n => n.start < matchEnd);
+  if (!startEntry || !endEntry) return;
+
+  try {
+    const range = document.createRange();
+    range.setStart(startEntry.node, Math.max(0, matchIdx - startEntry.start));
+    range.setEnd(endEntry.node, Math.min(endEntry.node.nodeValue.length, matchEnd - endEntry.start));
+    if (typeof CSS !== 'undefined' && CSS.highlights && typeof Highlight !== 'undefined') {
+      CSS.highlights.set('tts-active', new Highlight(range));
+    }
+    const rect = range.getBoundingClientRect();
+    const scroller = $('#chat-scroll');
+    if (scroller && rect.height > 0) {
+      const sRect = scroller.getBoundingClientRect();
+      if (rect.top < sRect.top + 48 || rect.bottom > sRect.bottom - 48) {
+        scroller.scrollTo({
+          top: scroller.scrollTop + (rect.top - sRect.top) - sRect.height * 0.35,
+          behavior: 'smooth',
+        });
+      }
+    }
+  } catch { /* ignore range errors */ }
+}
+
+function updateTtsPlayerBar() {
+  const bar = $('#tts-player-bar');
+  if (!bar) return;
+  const active = Boolean(state.speakingMessageId);
+  bar.classList.toggle('hidden', !active);
+  bar.classList.toggle('paused', active && state.ttsPaused);
+  if (!active) return;
+
+  const snippetEl = $('#tts-player-snippet');
+  const progressEl = $('#tts-player-progress');
+  const titleEl = $('#tts-player-title');
+  const pauseBtn = $('#tts-pause-btn');
+
+  if (titleEl) titleEl.textContent = state.ttsPaused ? 'Paused' : 'Reading aloud';
+  if (snippetEl) snippetEl.textContent = state.ttsCurrentSnippet || '';
+  if (progressEl) {
+    progressEl.textContent = state.ttsChunkTotal > 1
+      ? `${Math.min(state.ttsChunkIndex + 1, state.ttsChunkTotal)}/${state.ttsChunkTotal}`
+      : '';
+  }
+  if (pauseBtn) {
+    pauseBtn.title = state.ttsPaused ? 'Resume reading' : 'Pause reading';
+    pauseBtn.setAttribute('aria-label', state.ttsPaused ? 'Resume reading' : 'Pause reading');
+    pauseBtn.innerHTML = state.ttsPaused
+      ? '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>'
+      : '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>';
+  }
+}
+
+function togglePauseReadAloud() {
+  if (!('speechSynthesis' in window) || !state.speakingMessageId) return;
+  try {
+    if (state.ttsPaused) {
+      speechSynthesis.resume();
+      state.ttsPaused = false;
+    } else {
+      speechSynthesis.pause();
+      state.ttsPaused = true;
+    }
+    updateTtsPlayerBar();
+  } catch { /* ignore */ }
+}
+
+function jumpToSpeakingMessage() {
+  if (!state.speakingMessageId) return;
+  const row = document.querySelector(`[data-message-id="${CSS.escape(state.speakingMessageId)}"]`);
+  row?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
 function stopReadAloud() {
   state.ttsRunId += 1;
   state.speakingMessageId = null;
+  state.ttsPaused = false;
+  state.ttsChunkIndex = 0;
+  state.ttsChunkTotal = 0;
+  state.ttsCurrentSnippet = '';
+  state.ttsSearchCursor = 0;
   clearTtsKeepAlive();
+  clearSpeakingHighlight();
   if ('speechSynthesis' in window) {
     try { speechSynthesis.cancel(); } catch { /* ignore */ }
   }
   updateReadAloudButtons();
+  updateTtsPlayerBar();
 }
 
 function setVoiceButtonState(active) {
@@ -642,7 +799,8 @@ function renderMarkdown(source, messageId = 'msg') {
       const cells = headers.map((_h, ci) => `<td data-label="${escapeHtml(headerPlain[ci] || `Column ${ci + 1}`)}">${cols[ci] ?? ''}</td>`).join('');
       return `<tr>${cells}</tr>`;
     }).join('');
-    return `\n<div class="md-table-block" data-table-key="${escapeHtml(tableKey)}"><div class="md-table-toolbar"><span>${bodyRows.length} row${bodyRows.length === 1 ? '' : 's'} · ${headers.length} cols</span><div class="md-table-toolbar-actions"><button type="button" data-table-toggle="${escapeHtml(tableKey)}">Cards / Table</button><button type="button" data-table-csv="${escapeHtml(tableKey)}">Copy CSV</button></div></div><div class="md-table-wrap"><table class="md-table"><thead><tr>${headHtml}</tr></thead><tbody>${bodyHtml}</tbody></table></div></div>\n`;
+    const initialToggleLabel = (typeof window !== 'undefined' && window.innerWidth <= 760) ? 'Table view' : 'Card view';
+    return `\n<div class="md-table-block" data-table-key="${escapeHtml(tableKey)}"><div class="md-table-toolbar"><span>${bodyRows.length} row${bodyRows.length === 1 ? '' : 's'} · ${headers.length} cols</span><div class="md-table-toolbar-actions"><button type="button" data-table-toggle="${escapeHtml(tableKey)}">${initialToggleLabel}</button><button type="button" data-table-csv="${escapeHtml(tableKey)}">Copy CSV</button></div></div><div class="md-table-wrap"><table class="md-table"><thead><tr>${headHtml}</tr></thead><tbody>${bodyHtml}</tbody></table></div></div>\n`;
   });
   for (const t of tableItems) state.tableData.set(t.key, t);
 
@@ -2225,6 +2383,10 @@ async function extractFileText(file) {
       return '';
     }
   }
+  if (extension === 'zip') {
+    // ZIP archives are unpacked server-side so all contained text files reach the model cleanly.
+    return '';
+  }
   return '';
 }
 
@@ -2419,7 +2581,10 @@ async function uploadFiles(fileList, forChat = false) {
       let dataUrl = '';
       if (file.type.startsWith('image/')) dataUrl = await compressImageForChat(file);
       if (forChat) {
-        const mime = String(file.type || '').toLowerCase() === 'image/jpg' ? 'image/jpeg' : file.type;
+        const ext = (file.name.split('.').pop() || '').toLowerCase();
+        let mime = String(file.type || '').toLowerCase();
+        if (mime === 'image/jpg') mime = 'image/jpeg';
+        if (ext === 'zip' && !mime) mime = 'application/zip';
         state.attached.push({
           id: entry.id, name: file.name, type: mime, size: file.size,
           extractedText, dataUrl,
@@ -3495,13 +3660,19 @@ function toggleReadAloud(messageId) {
   // Slightly soften speaking rate for long natural voices so it feels calm and conversational.
   const rate = Math.min(1.4, Math.max(0.75, baseRate));
   state.speakingMessageId = messageId;
+  state.ttsPaused = false;
+  state.ttsChunkIndex = 0;
+  state.ttsChunkTotal = chunks.length;
+  state.ttsCurrentSnippet = chunks[0] || '';
+  state.ttsSearchCursor = 0;
   updateReadAloudButtons();
+  updateTtsPlayerBar();
 
   // Keep Chromium from silently pausing long utterances after ~15s.
   clearTtsKeepAlive();
   state.ttsKeepAliveTimer = setInterval(() => {
-    if (state.ttsRunId !== runId || !state.speakingMessageId) {
-      clearTtsKeepAlive();
+    if (state.ttsRunId !== runId || !state.speakingMessageId || state.ttsPaused) {
+      if (state.ttsRunId !== runId || !state.speakingMessageId) clearTtsKeepAlive();
       return;
     }
     try {
@@ -3516,11 +3687,21 @@ function toggleReadAloud(messageId) {
     if (state.ttsRunId !== runId) return;
     if (index >= chunks.length) {
       clearTtsKeepAlive();
+      clearSpeakingHighlight();
       state.speakingMessageId = null;
+      state.ttsPaused = false;
+      state.ttsCurrentSnippet = '';
       updateReadAloudButtons();
+      updateTtsPlayerBar();
       return;
     }
-    const utterance = new SpeechSynthesisUtterance(chunks[index]);
+    const textChunk = chunks[index];
+    state.ttsChunkIndex = index;
+    state.ttsCurrentSnippet = textChunk;
+    updateTtsPlayerBar();
+    highlightSpeakingChunk(messageId, textChunk);
+
+    const utterance = new SpeechSynthesisUtterance(textChunk);
     utterance.lang = chosenVoice?.lang || targetLang;
     utterance.rate = rate;
     utterance.pitch = 1.0;
@@ -3537,8 +3718,12 @@ function toggleReadAloud(messageId) {
         toast('Could not finish reading aloud.', 'error');
       }
       clearTtsKeepAlive();
+      clearSpeakingHighlight();
       state.speakingMessageId = null;
+      state.ttsPaused = false;
+      state.ttsCurrentSnippet = '';
       updateReadAloudButtons();
+      updateTtsPlayerBar();
     };
     try { speechSynthesis.resume(); } catch { /* ignore */ }
     speechSynthesis.speak(utterance);
@@ -4741,7 +4926,17 @@ $('#composer-form').addEventListener('submit', event => {
 $('#prompt-input').addEventListener('input', event => {
   event.target.style.height = 'auto';
   event.target.style.height = `${Math.min(event.target.scrollHeight, 190)}px`;
+  const countEl = $('#composer-char-count');
+  if (countEl) {
+    const len = event.target.value.length;
+    countEl.classList.toggle('hidden', len < 300);
+    if (len >= 300) countEl.textContent = `${len.toLocaleString()} chars`;
+  }
 });
+
+$('#tts-stop-btn')?.addEventListener('click', () => stopReadAloud());
+$('#tts-pause-btn')?.addEventListener('click', () => togglePauseReadAloud());
+$('#tts-jump-btn')?.addEventListener('click', () => jumpToSpeakingMessage());
 $('#prompt-input').addEventListener('keydown', event => {
   if (event.key === 'Enter' && !event.shiftKey) {
     if (event.isComposing || event.keyCode === 229) return;
@@ -5127,13 +5322,15 @@ document.addEventListener('click', async event => {
     const block = tableToggleBtn.closest('.md-table-block');
     if (block) {
       const isMobile = window.innerWidth <= 760;
-      if (isMobile) {
-        const forced = block.classList.toggle('force-table');
-        tableToggleBtn.textContent = forced ? 'Card view' : 'Table view';
-      } else {
-        const cardMode = block.classList.toggle('card-mode');
-        tableToggleBtn.textContent = cardMode ? 'Table view' : 'Card view';
-      }
+      requestAnimationFrame(() => {
+        if (isMobile) {
+          const forced = block.classList.toggle('force-table');
+          tableToggleBtn.textContent = forced ? 'Card view' : 'Table view';
+        } else {
+          const cardMode = block.classList.toggle('card-mode');
+          tableToggleBtn.textContent = cardMode ? 'Table view' : 'Card view';
+        }
+      });
     }
     return;
   }
