@@ -5269,17 +5269,21 @@ $('#chat-scroll')?.addEventListener('scroll', () => {
   const delta = curTop - state.lastChatScrollTop;
   const topbar = $('.topbar');
   if (topbar && state.view === 'chat') {
-    const nowMs = Date.now();
-    if (curTop <= 24) {
+    if (window.innerWidth <= 760) {
       topbar.classList.remove('topbar-hidden');
-      state.lastTopbarToggleAt = nowMs;
-    } else if (!state.isProgrammaticScroll && curTop < maxScroll - 8 && (nowMs - (state.lastTopbarToggleAt || 0) > 180)) {
-      if (delta > 16 && curTop > 90 && !topbar.classList.contains('topbar-hidden')) {
-        topbar.classList.add('topbar-hidden');
-        state.lastTopbarToggleAt = nowMs;
-      } else if (delta < -16 && topbar.classList.contains('topbar-hidden')) {
+    } else {
+      const nowMs = Date.now();
+      if (curTop <= 24) {
         topbar.classList.remove('topbar-hidden');
         state.lastTopbarToggleAt = nowMs;
+      } else if (!state.isProgrammaticScroll && curTop < maxScroll - 8 && (nowMs - (state.lastTopbarToggleAt || 0) > 180)) {
+        if (delta > 16 && curTop > 90 && !topbar.classList.contains('topbar-hidden')) {
+          topbar.classList.add('topbar-hidden');
+          state.lastTopbarToggleAt = nowMs;
+        } else if (delta < -16 && topbar.classList.contains('topbar-hidden')) {
+          topbar.classList.remove('topbar-hidden');
+          state.lastTopbarToggleAt = nowMs;
+        }
       }
     }
   }
@@ -5309,7 +5313,7 @@ $('#chat-scroll')?.addEventListener('touchcancel', () => {
   state.touchScrolling = false;
 }, { passive: true });
 $('#chat-scroll')?.addEventListener('click', event => {
-  if (state.view !== 'chat' || window.innerWidth > 760) return;
+  if (state.view !== 'chat' || window.innerWidth <= 760) return;
   if (event.target.closest('button, a, input, textarea, select, label, pre, code, .code-block, .md-table-block, .file-card, .generated-image-card, .error-action-card, summary')) return;
   const sel = window.getSelection?.();
   if (sel && sel.toString().trim().length > 0) return;
@@ -5633,6 +5637,7 @@ document.addEventListener('keydown', event => {
 // Close mobile drawer automatically when resizing to desktop and keep open popover fitted
 window.addEventListener('resize', () => {
   if (window.innerWidth > 760 && $('#sidebar').classList.contains('open')) closeMobileSidebar();
+  if (window.innerWidth <= 760) $('.topbar')?.classList.remove('topbar-hidden');
   positionModelPopover();
 });
 window.visualViewport?.addEventListener('resize', positionModelPopover);

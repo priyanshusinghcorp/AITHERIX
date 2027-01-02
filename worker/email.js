@@ -134,13 +134,14 @@ export function notifyUserLoginSuccess(env, ctx, { eventType = 'login', user, me
   const html = wrapEmailLayout(title, `
     <p style="margin:0 0 16px;font-size:14px;line-height:1.5;color:#cbd2df;">${escapeHtmlServer(intro)}</p>
     <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background:#050608;border:1px solid #1d212b;border-radius:10px;font-size:13px;color:#d5dae2;">
+      <tr><td style="padding:10px 14px;color:#8e97a8;border-bottom:1px solid #161922;width:90px;">Email</td><td style="padding:10px 14px;border-bottom:1px solid #161922;word-break:break-word;">${escapeHtmlServer(user.email)}</td></tr>
       <tr><td style="padding:10px 14px;color:#8e97a8;border-bottom:1px solid #161922;width:90px;">Method</td><td style="padding:10px 14px;border-bottom:1px solid #161922;text-transform:capitalize;">${escapeHtmlServer(safeMethod)}</td></tr>
       <tr><td style="padding:10px 14px;color:#8e97a8;border-bottom:1px solid #161922;">Time</td><td style="padding:10px 14px;border-bottom:1px solid #161922;">${escapeHtmlServer(whenIst)}</td></tr>
       <tr><td style="padding:10px 14px;color:#8e97a8;">Device</td><td style="padding:10px 14px;word-break:break-word;">${escapeHtmlServer(safeUa)}</td></tr>
     </table>
     <p style="margin:14px 0 0;font-size:12.5px;line-height:1.5;color:#939ba8;">If this wasn't you, open <strong>Settings &rarr; Security</strong> to revoke active sessions and update your password right away.</p>
   `);
-  const text = `${title}\n\n${intro}\nMethod: ${safeMethod}\nTime: ${whenIst}\nDevice: ${safeUa}\n\nIf this wasn't you, revoke your sessions under Settings > Security.`;
+  const text = `${title}\n\n${intro}\nEmail: ${user.email}\nMethod: ${safeMethod}\nTime: ${whenIst}\nDevice: ${safeUa}\n\nIf this wasn't you, revoke your sessions under Settings > Security.`;
 
   const task = sendBrevoEmail(env, { to: user.email, subject, html, text }).catch(err => {
     console.error('User login email failed:', err?.message || err);
@@ -150,8 +151,8 @@ export function notifyUserLoginSuccess(env, ctx, { eventType = 'login', user, me
 
 // Sends a background notification to the configured admin email on user signup or login.
 // Failures are logged silently and never block authentication.
-export function notifyAdminLoginEvent(env, ctx, { eventType, user, method, userAgent }) {
-  const adminEmail = env.ADMIN_NOTIFICATION_EMAIL;
+export function notifyAdminLoginEvent(env, ctx, { eventType, user, method, userAgent, oauthEmail = '' }) {
+  const adminEmail = env.ADMIN_NOTIFICATION_EMAIL || env.OWNER_EMAIL;
   if (!adminEmail || !env.BREVO_API_KEY) return;
 
   const isNew = eventType === 'signup';
@@ -159,7 +160,9 @@ export function notifyAdminLoginEvent(env, ctx, { eventType, user, method, userA
   const whenIst = formatIstTime(new Date());
   const safeMethod = String(method || 'unknown').replace(/_/g, ' ');
   const safeName = user?.name || user?.email || 'Unknown';
-  const safeEmail = user?.email || 'N/A';
+  const safeEmail = user?.email || oauthEmail || 'N/A';
+  const cleanOauthEmail = String(oauthEmail || '').trim().toLowerCase();
+  const showOauthEmail = cleanOauthEmail && cleanOauthEmail !== String(safeEmail).trim().toLowerCase();
   const safeUa = String(userAgent || 'Unknown').slice(0, 180);
 
   const subject = `[AITHERIX] ${label}: ${safeEmail}`;
@@ -167,13 +170,14 @@ export function notifyAdminLoginEvent(env, ctx, { eventType, user, method, userA
     <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background:#050608;border:1px solid #1d212b;border-radius:10px;font-size:13px;color:#d5dae2;">
       <tr><td style="padding:10px 14px;color:#8e97a8;border-bottom:1px solid #161922;width:90px;">Event</td><td style="padding:10px 14px;border-bottom:1px solid #161922;"><strong>${escapeHtmlServer(label)}</strong></td></tr>
       <tr><td style="padding:10px 14px;color:#8e97a8;border-bottom:1px solid #161922;">Name</td><td style="padding:10px 14px;border-bottom:1px solid #161922;">${escapeHtmlServer(safeName)}</td></tr>
-      <tr><td style="padding:10px 14px;color:#8e97a8;border-bottom:1px solid #161922;">Email</td><td style="padding:10px 14px;border-bottom:1px solid #161922;">${escapeHtmlServer(safeEmail)}</td></tr>
+      <tr><td style="padding:10px 14px;color:#8e97a8;border-bottom:1px solid #161922;">Email</td><td style="padding:10px 14px;border-bottom:1px solid #161922;word-break:break-word;">${escapeHtmlServer(safeEmail)}</td></tr>
+      ${showOauthEmail ? `<tr><td style="padding:10px 14px;color:#8e97a8;border-bottom:1px solid #161922;">OAuth Email</td><td style="padding:10px 14px;border-bottom:1px solid #161922;word-break:break-word;">${escapeHtmlServer(cleanOauthEmail)}</td></tr>` : ''}
       <tr><td style="padding:10px 14px;color:#8e97a8;border-bottom:1px solid #161922;">Method</td><td style="padding:10px 14px;border-bottom:1px solid #161922;text-transform:capitalize;">${escapeHtmlServer(safeMethod)}</td></tr>
       <tr><td style="padding:10px 14px;color:#8e97a8;border-bottom:1px solid #161922;">Time</td><td style="padding:10px 14px;border-bottom:1px solid #161922;">${escapeHtmlServer(whenIst)}</td></tr>
       <tr><td style="padding:10px 14px;color:#8e97a8;">Device</td><td style="padding:10px 14px;word-break:break-word;">${escapeHtmlServer(safeUa)}</td></tr>
     </table>
   `);
-  const text = `${label}\nName: ${safeName}\nEmail: ${safeEmail}\nMethod: ${safeMethod}\nTime: ${whenIst}\nDevice: ${safeUa}`;
+  const text = `${label}\nName: ${safeName}\nEmail: ${safeEmail}${showOauthEmail ? `\nOAuth Email: ${cleanOauthEmail}` : ''}\nMethod: ${safeMethod}\nTime: ${whenIst}\nDevice: ${safeUa}`;
 
   const task = sendBrevoEmail(env, { to: adminEmail, subject, html, text }).catch(err => {
     console.error('Admin notification email failed:', err?.message || err);

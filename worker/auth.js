@@ -845,7 +845,8 @@ export async function handleAuthRoute(request, env, ctx, session) {
         const ghEmails = await emailsRes.json().catch(() => []);
         if (!userRes.ok || !ghUser.id) return failRedirect('oauth_profile_failed');
         const verifiedList = Array.isArray(ghEmails) ? ghEmails.filter(e => e.verified && e.email) : [];
-        const chosen = verifiedList.find(e => e.primary) || verifiedList[0];
+        const realList = verifiedList.filter(e => !/@users\.noreply\.github\.com$/i.test(e.email));
+        const chosen = realList.find(e => e.primary) || realList[0] || verifiedList.find(e => e.primary) || verifiedList[0];
         if (!chosen) return failRedirect('oauth_email_unverified');
         profile = {
           providerUserId: String(ghUser.id),
@@ -912,8 +913,8 @@ export async function handleAuthRoute(request, env, ctx, session) {
       }
 
       const created = await createSession(env, user, request, provider);
-      await recordLoginEvent(env, { userId: user.id, email: user.email, method: provider, request, success: true });
-      notifyAdminLoginEvent(env, ctx, { eventType: isNew ? 'signup' : 'login', user, method: provider, userAgent: request.headers.get('User-Agent') });
+      await recordLoginEvent(env, { userId: user.id, email: user.email || profile.email, method: provider, request, success: true });
+      notifyAdminLoginEvent(env, ctx, { eventType: isNew ? 'signup' : 'login', user, method: provider, userAgent: request.headers.get('User-Agent'), oauthEmail: profile.email });
       notifyUserLoginSuccess(env, ctx, { eventType: isNew ? 'signup' : 'login', user, method: provider, userAgent: request.headers.get('User-Agent') });
 
       const headers = new Headers();
