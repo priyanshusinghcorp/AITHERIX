@@ -658,23 +658,37 @@ export function generatePdfBytes({ title = '', content = '' } = {}) {
 
 // Unified File Builder
 
+function stripSingleOuterCodeFence(text) {
+  const s = String(text || '').trim();
+  const m = s.match(/^```[a-zA-Z0-9_-]*\r?\n([\s\S]*?)\r?\n?```$/);
+  return m ? m[1] : String(text || '');
+}
+
 function parseZipEntriesFromText(text, fallbackName = 'content.txt') {
-  const raw = String(text || '');
-  const markerRe = /^---FILE:\s*(.+?)---\s*$/gm;
+  const raw = String(text || '').replace(/\r\n/g, '\n');
+
+  // 1) Support flexible file separator lines:
+  //    ---FILE: path---, --- FILE: path ---, === FILE: path ===,
+  //    // --- FILE: path ---, # --- FILE: path ---, <!-- FILE: path -->
+  const markerRe = /^[ \t]*(?:(?:\/\/|#|\/\*|<!--)\s*)?(?:[-=]{3,}\s*FILE\s*:\s*(.+?)\s*(?:[-=]{3,}|-->|\*\/)?|FILE\s*:\s*([A-Za-z0-9_./-]+\.[A-Za-z0-9_-]+))[ \t]*$/gim;
   const matches = [...raw.matchAll(markerRe)];
   if (matches.length) {
     const entries = [];
     for (let i = 0; i < matches.length; i++) {
       const m = matches[i];
-      const name = sanitizeArchivePath(m[1], `file-${i + 1}.txt`);
+      const rawName = String(m[1] || m[2] || '').trim().replace(/^['"`]|['"`]$/g, '').replace(/\s*(?:[-=]{2,}|-->|\*\/)\s*$/, '').trim();
+      if (!rawName) continue;
+      const name = sanitizeArchivePath(rawName, `file-${i + 1}.txt`);
       const start = m.index + m[0].length;
       const end = i + 1 < matches.length ? matches[i + 1].index : raw.length;
-      const content = raw.slice(start, end).replace(/^\n/, '').replace(/\n$/, '');
+      let content = raw.slice(start, end).replace(/^\n+/, '').replace(/\n+$/, '');
+      content = stripSingleOuterCodeFence(content);
       entries.push({ name, content });
     }
-    return entries;
+    if (entries.length) return entries;
   }
-  // Support JSON-encoded [{name, content}] or {files: [...]} inside ZIP content.
+
+  // 2) Support JSON-encoded [{name, content}] or {files: [...]} inside ZIP content.
   const trimmed = raw.trim();
   if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
     try {
@@ -682,12 +696,27 @@ function parseZipEntriesFromText(text, fallbackName = 'content.txt') {
       const arr = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.files) ? parsed.files : null);
       if (arr && arr.length) {
         return arr.map((item, i) => ({
-          name: sanitizeArchivePath(item?.name || `file-${i + 1}.txt`),
+          name: sanitizeArchivePath(item?.name || item?.path || `file-${i + 1}.txt`),
           content: String(item?.content ?? ''),
         }));
       }
-    } catch { /* fall through to single-file zip */ }
+    } catch { /* fall through to markdown fence check */ }
   }
+
+  // 3) Support markdown filename headings followed by fenced code blocks:
+  //    ### src/index.js   or   **src/index.js**   or   `src/index.js`:
+  //    ```js
+  //    ...
+  //    ```
+  const mdFileFenceRe = /(?:^|\n)[ \t]*(?:#{1,4}\s+|\*\*|`)([A-Za-z0-9_./-]+\.[A-Za-z0-9_-]{1,12})(?:\*\*|`|:)?[ \t]*\n+```[a-zA-Z0-9_-]*\n([\s\S]*?)```/g;
+  const fenceMatches = [...raw.matchAll(mdFileFenceRe)];
+  if (fenceMatches.length >= 2) {
+    return fenceMatches.map((m, i) => ({
+      name: sanitizeArchivePath(m[1], `file-${i + 1}.txt`),
+      content: String(m[2] ?? '').replace(/\n$/, ''),
+    }));
+  }
+
   return [{ name: sanitizeArchivePath(fallbackName), content: raw }];
 }
 

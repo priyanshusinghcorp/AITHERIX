@@ -158,6 +158,8 @@ const state = {
   chatSearch: '', codeBlocks: new Map(), tableData: new Map(), autoScroll: true, speakingMessageId: null,
   ttsRunId: 0, ttsPrefs: loadTtsPrefs(), ttsKeepAliveTimer: null,
   ttsPaused: false, ttsChunkIndex: 0, ttsChunkTotal: 0, ttsCurrentSnippet: '', ttsSearchCursor: 0,
+  ttsWordTimer: null, ttsWordFallbackUsed: false, ttsBoundarySeen: false,
+  touchScrolling: false, scrollRafId: null, lastChatScrollTop: 0, isProgrammaticScroll: false,
   activeRecognition: null, voiceStopTimer: null, voiceSessionId: 0, voiceStopping: false,
   activePreviewUrl: null, uploading: [],
   capFilter: 'all', byokKeys: loadByokKeys(),
@@ -501,23 +503,33 @@ function updateReadAloudButtons() {
   });
 }
 
+function clearTtsWordTimer() {
+  if (state.ttsWordTimer) {
+    clearTimeout(state.ttsWordTimer);
+    state.ttsWordTimer = null;
+  }
+}
+
+function unwrapWordMarks() {
+  $$('mark.tts-word-mark').forEach(mark => {
+    const parent = mark.parentNode;
+    if (!parent) return;
+    parent.replaceChild(document.createTextNode(mark.textContent || ''), mark);
+    parent.normalize();
+  });
+}
+
 function clearSpeakingHighlight() {
+  clearTtsWordTimer();
   if (typeof CSS !== 'undefined' && CSS.highlights) {
     try { CSS.highlights.delete('tts-active'); } catch { /* ignore */ }
+    try { CSS.highlights.delete('tts-word'); } catch { /* ignore */ }
   }
+  unwrapWordMarks();
   $$('.tts-speaking-row').forEach(el => el.classList.remove('tts-speaking-row'));
 }
 
-function highlightSpeakingChunk(messageId, chunkText) {
-  clearSpeakingHighlight();
-  if (!messageId || !chunkText) return;
-  const row = document.querySelector(`[data-message-id="${CSS.escape(messageId)}"]`);
-  if (!row) return;
-  row.classList.add('tts-speaking-row');
-  const bubble = row.querySelector('.message-bubble');
-  if (!bubble) return;
-
-  // Build a flat text map across text nodes (skipping code blocks stripped from speech).
+function buildBubbleTextMap(bubble) {
   const walker = document.createTreeWalker(bubble, NodeFilter.SHOW_TEXT, {
     acceptNode(node) {
       if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_SKIP;
@@ -525,7 +537,6 @@ function highlightSpeakingChunk(messageId, chunkText) {
       return NodeFilter.FILTER_ACCEPT;
     },
   });
-
   const nodes = [];
   let flat = '';
   let node;
@@ -534,26 +545,55 @@ function highlightSpeakingChunk(messageId, chunkText) {
     nodes.push({ node, start: flat.length, end: flat.length + val.length });
     flat += val;
   }
-  if (!flat) return;
+  return { nodes, flat };
+}
 
+function createDomRangeFromFlat(nodes, startIdx, endIdx) {
+  const startEntry = nodes.find(n => n.end > startIdx);
+  const endEntry = [...nodes].reverse().find(n => n.start < endIdx);
+  if (!startEntry || !endEntry) return null;
+  try {
+    const range = document.createRange();
+    range.setStart(startEntry.node, Math.max(0, startIdx - startEntry.start));
+    range.setEnd(endEntry.node, Math.min(endEntry.node.nodeValue.length, endIdx - endEntry.start));
+    return range;
+  } catch {
+    return null;
+  }
+}
+
+function scrollRectIntoChatView(rect) {
+  const scroller = $('#chat-scroll');
+  if (!scroller || !rect || rect.height <= 0 || state.touchScrolling) return;
+  const sRect = scroller.getBoundingClientRect();
+  const topPad = 56;
+  const bottomPad = Math.max(76, sRect.height * 0.18);
+  if (rect.bottom > sRect.bottom - bottomPad || rect.top < sRect.top + topPad) {
+    const targetTop = scroller.scrollTop + (rect.top - sRect.top) - sRect.height * 0.36;
+    state.isProgrammaticScroll = true;
+    scroller.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
+    setTimeout(() => { state.isProgrammaticScroll = false; }, 350);
+  }
+}
+
+function locateChunkInBubble(bubble, chunkText) {
+  const { nodes, flat } = buildBubbleTextMap(bubble);
+  if (!flat) return null;
   const normalizeForSearch = s => s.replace(/\s+/g, ' ').trim().toLowerCase();
   const needleFull = normalizeForSearch(chunkText);
-  if (!needleFull) return;
-  // Probe progressively shorter prefixes so slight punctuation differences still match.
+  if (!needleFull) return null;
   const probes = [
     needleFull.slice(0, 64),
     needleFull.slice(0, 36),
     needleFull.split(' ').slice(0, 5).join(' '),
-  ].filter(p => p.length >= 6);
+  ].filter(p => p.length >= 4);
 
-  const flatLower = flat.toLowerCase();
-  const cursor = Math.max(0, Math.min(state.ttsSearchCursor || 0, flatLower.length));
+  const cursor = Math.max(0, Math.min(state.ttsSearchCursor || 0, flat.length));
   let matchIdx = -1;
   let matchLen = 0;
 
   for (const probe of probes) {
-    const compact = probe.replace(/\s+/g, ' ');
-    const escaped = compact.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+');
+    const escaped = probe.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+');
     const re = new RegExp(escaped, 'i');
     const fromCursor = re.exec(flat.slice(cursor));
     if (fromCursor) {
@@ -569,36 +609,98 @@ function highlightSpeakingChunk(messageId, chunkText) {
     }
   }
 
-  if (matchIdx === -1) {
-    row.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  if (matchIdx === -1) return null;
+  const matchEnd = Math.min(flat.length, matchIdx + matchLen);
+  state.ttsSearchCursor = matchIdx + Math.min(matchLen, chunkText.length);
+  return { nodes, flat, matchIdx, matchEnd };
+}
+
+function highlightSpeakingWord(messageId, chunkLoc, charIndex, charLength, wordText = '') {
+  if (!messageId || !chunkLoc) return;
+  const row = document.querySelector(`[data-message-id="${CSS.escape(messageId)}"]`);
+  const bubble = row?.querySelector('.message-bubble');
+  if (!bubble) return;
+
+  // Rebuild text map cleanly when using DOM <mark> fallback.
+  const canUseCssHighlight = typeof CSS !== 'undefined' && Boolean(CSS.highlights) && typeof Highlight !== 'undefined';
+  if (!canUseCssHighlight) unwrapWordMarks();
+
+  const { nodes, flat } = canUseCssHighlight ? chunkLoc : buildBubbleTextMap(bubble);
+  const chunkSlice = flat.slice(chunkLoc.matchIdx, chunkLoc.matchEnd);
+  let wordStart = -1;
+  let wordEnd = -1;
+
+  if (typeof charIndex === 'number' && charIndex >= 0 && charIndex < chunkSlice.length) {
+    const localStart = chunkSlice.slice(charIndex).search(/\S/);
+    if (localStart !== -1) {
+      wordStart = chunkLoc.matchIdx + charIndex + localStart;
+      if (charLength && charLength > 0) {
+        wordEnd = Math.min(flat.length, wordStart + charLength);
+      } else {
+        const rest = flat.slice(wordStart);
+        const endMatch = rest.match(/^\S+/);
+        wordEnd = wordStart + (endMatch ? endMatch[0].length : 1);
+      }
+    }
+  }
+
+  // If charIndex didn't align (due to stripped markdown), locate wordText inside the chunk slice.
+  if (wordStart === -1 && wordText) {
+    const cleanWord = wordText.replace(/[^\p{L}\p{N}'’-]/gu, '');
+    if (cleanWord) {
+      const escaped = cleanWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const m = new RegExp(`\\b${escaped}\\b`, 'i').exec(chunkSlice);
+      if (m) {
+        wordStart = chunkLoc.matchIdx + m.index;
+        wordEnd = wordStart + m[0].length;
+      }
+    }
+  }
+
+  if (wordStart === -1 || wordEnd <= wordStart) return;
+  const range = createDomRangeFromFlat(nodes, wordStart, wordEnd);
+  if (!range) return;
+
+  if (canUseCssHighlight) {
+    try { CSS.highlights.set('tts-word', new Highlight(range)); } catch { /* ignore */ }
+    scrollRectIntoChatView(range.getBoundingClientRect());
     return;
   }
 
-  state.ttsSearchCursor = matchIdx + Math.min(matchLen, chunkText.length);
-  const matchEnd = Math.min(flat.length, matchIdx + matchLen);
-  const startEntry = nodes.find(n => n.end > matchIdx);
-  const endEntry = [...nodes].reverse().find(n => n.start < matchEnd);
-  if (!startEntry || !endEntry) return;
-
+  // Universal mobile/legacy fallback: wrap single word inside <mark class="tts-word-mark">.
   try {
-    const range = document.createRange();
-    range.setStart(startEntry.node, Math.max(0, matchIdx - startEntry.start));
-    range.setEnd(endEntry.node, Math.min(endEntry.node.nodeValue.length, matchEnd - endEntry.start));
+    const mark = document.createElement('mark');
+    mark.className = 'tts-word-mark';
+    range.surroundContents(mark);
+    scrollRectIntoChatView(mark.getBoundingClientRect());
+  } catch {
+    scrollRectIntoChatView(range.getBoundingClientRect());
+  }
+}
+
+function highlightSpeakingChunk(messageId, chunkText) {
+  clearSpeakingHighlight();
+  if (!messageId || !chunkText) return null;
+  const row = document.querySelector(`[data-message-id="${CSS.escape(messageId)}"]`);
+  if (!row) return null;
+  row.classList.add('tts-speaking-row');
+  const bubble = row.querySelector('.message-bubble');
+  if (!bubble) return null;
+
+  const loc = locateChunkInBubble(bubble, chunkText);
+  if (!loc) {
+    if (!state.touchScrolling) row.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    return null;
+  }
+
+  const range = createDomRangeFromFlat(loc.nodes, loc.matchIdx, loc.matchEnd);
+  if (range) {
     if (typeof CSS !== 'undefined' && CSS.highlights && typeof Highlight !== 'undefined') {
-      CSS.highlights.set('tts-active', new Highlight(range));
+      try { CSS.highlights.set('tts-active', new Highlight(range)); } catch { /* ignore */ }
     }
-    const rect = range.getBoundingClientRect();
-    const scroller = $('#chat-scroll');
-    if (scroller && rect.height > 0) {
-      const sRect = scroller.getBoundingClientRect();
-      if (rect.top < sRect.top + 48 || rect.bottom > sRect.bottom - 48) {
-        scroller.scrollTo({
-          top: scroller.scrollTop + (rect.top - sRect.top) - sRect.height * 0.35,
-          behavior: 'smooth',
-        });
-      }
-    }
-  } catch { /* ignore range errors */ }
+    scrollRectIntoChatView(range.getBoundingClientRect());
+  }
+  return loc;
 }
 
 function updateTtsPlayerBar() {
@@ -720,9 +822,26 @@ function updateScrollButton() {
 function scrollToBottom(force = false) {
   const panel = $('#chat-scroll');
   if (!panel) return;
-  if (!force && !state.autoScroll) return;
-  panel.scrollTop = panel.scrollHeight;
-  updateScrollButton();
+  if (!force && (!state.autoScroll || state.touchScrolling)) return;
+  if (force) {
+    if (state.scrollRafId) { cancelAnimationFrame(state.scrollRafId); state.scrollRafId = null; }
+    state.isProgrammaticScroll = true;
+    panel.scrollTop = panel.scrollHeight;
+    state.lastChatScrollTop = panel.scrollTop;
+    state.isProgrammaticScroll = false;
+    updateScrollButton();
+    return;
+  }
+  if (state.scrollRafId) return;
+  state.scrollRafId = requestAnimationFrame(() => {
+    state.scrollRafId = null;
+    if (!state.autoScroll || state.touchScrolling) return;
+    state.isProgrammaticScroll = true;
+    panel.scrollTop = panel.scrollHeight;
+    state.lastChatScrollTop = panel.scrollTop;
+    state.isProgrammaticScroll = false;
+    updateScrollButton();
+  });
 }
 
 // Markdown rendering
@@ -1611,19 +1730,38 @@ function openMobileSidebar() {
   closeEffortPopover();
   $('#sidebar').classList.add('open');
   $('#mobile-scrim').classList.add('show');
-  $('#open-sidebar').setAttribute('aria-expanded', 'true');
+  const openBtn = $('#open-sidebar');
+  if (openBtn) {
+    openBtn.setAttribute('aria-expanded', 'true');
+    openBtn.setAttribute('aria-label', 'Close sidebar');
+    openBtn.title = 'Close sidebar';
+  }
+  const closeBtn = $('#close-sidebar');
+  if (closeBtn) closeBtn.setAttribute('aria-expanded', 'true');
 }
 
 function closeMobileSidebar() {
   $('#sidebar').classList.remove('open');
   $('#mobile-scrim').classList.remove('show');
-  $('#open-sidebar').setAttribute('aria-expanded', 'false');
+  const openBtn = $('#open-sidebar');
+  if (openBtn) {
+    openBtn.setAttribute('aria-expanded', 'false');
+    openBtn.setAttribute('aria-label', 'Open sidebar');
+    openBtn.title = 'Open sidebar';
+  }
+  const closeBtn = $('#close-sidebar');
+  if (closeBtn) closeBtn.setAttribute('aria-expanded', 'false');
 }
 
 function toggleDesktopSidebar() {
   const shell = $('#app');
   const collapsed = shell.classList.toggle('sidebar-collapsed');
-  $('#toggle-sidebar')?.setAttribute('aria-expanded', String(!collapsed));
+  const btn = $('#toggle-sidebar');
+  if (btn) {
+    btn.setAttribute('aria-expanded', String(!collapsed));
+    btn.setAttribute('aria-label', collapsed ? 'Open sidebar' : 'Collapse sidebar');
+    btn.title = collapsed ? 'Open sidebar' : 'Collapse sidebar';
+  }
   localStorage.setItem('maw-sidebar-collapsed', String(collapsed));
 }
 
@@ -3698,8 +3836,31 @@ function toggleReadAloud(messageId) {
     const textChunk = chunks[index];
     state.ttsChunkIndex = index;
     state.ttsCurrentSnippet = textChunk;
+    state.ttsBoundarySeen = false;
+    clearTtsWordTimer();
     updateTtsPlayerBar();
-    highlightSpeakingChunk(messageId, textChunk);
+    const chunkLoc = highlightSpeakingChunk(messageId, textChunk);
+
+    const words = [];
+    const wordRe = /\S+/g;
+    let wm;
+    while ((wm = wordRe.exec(textChunk)) !== null) {
+      words.push({ text: wm[0], index: wm.index, length: wm[0].length });
+    }
+
+    const startFallbackStepper = () => {
+      if (state.ttsRunId !== runId || state.ttsBoundarySeen || !chunkLoc || !words.length) return;
+      let wi = 0;
+      const stepNext = () => {
+        if (state.ttsRunId !== runId || state.ttsBoundarySeen || state.ttsPaused) return;
+        if (wi >= words.length) return;
+        const w = words[wi++];
+        highlightSpeakingWord(messageId, chunkLoc, w.index, w.length, w.text);
+        const msPerWord = Math.max(150, Math.min(620, (w.length * 46 + 120) / rate));
+        state.ttsWordTimer = setTimeout(stepNext, msPerWord);
+      };
+      stepNext();
+    };
 
     const utterance = new SpeechSynthesisUtterance(textChunk);
     utterance.lang = chosenVoice?.lang || targetLang;
@@ -3707,13 +3868,33 @@ function toggleReadAloud(messageId) {
     utterance.pitch = 1.0;
     utterance.volume = 1.0;
     if (chosenVoice) utterance.voice = chosenVoice;
+    utterance.onstart = () => {
+      if (state.ttsRunId !== runId) return;
+      // Start word stepper only if voice doesn't emit native onboundary events.
+      clearTtsWordTimer();
+      state.ttsWordTimer = setTimeout(() => {
+        if (state.ttsRunId === runId && !state.ttsBoundarySeen) startFallbackStepper();
+      }, 280);
+    };
+    utterance.onboundary = event => {
+      if (state.ttsRunId !== runId || !chunkLoc) return;
+      if (event.name && event.name !== 'word') return;
+      state.ttsBoundarySeen = true;
+      clearTtsWordTimer();
+      const idx = typeof event.charIndex === 'number' ? event.charIndex : 0;
+      const len = typeof event.charLength === 'number' ? event.charLength : 0;
+      const sliceWord = textChunk.slice(idx).match(/^\S+/)?.[0] || '';
+      highlightSpeakingWord(messageId, chunkLoc, idx, len || sliceWord.length, sliceWord);
+    };
     utterance.onend = () => {
       if (state.ttsRunId !== runId) return;
+      clearTtsWordTimer();
       // Tiny breathing pause between sentence chunks sounds more natural.
       setTimeout(() => { if (state.ttsRunId === runId) speakChunk(index + 1); }, 90);
     };
     utterance.onerror = event => {
       if (state.ttsRunId !== runId) return;
+      clearTtsWordTimer();
       if (event?.error !== 'canceled' && event?.error !== 'interrupted') {
         toast('Could not finish reading aloud.', 'error');
       }
@@ -4594,7 +4775,12 @@ async function init() {
   applyTheme(localStorage.getItem('maw-theme') || 'dark');
   if (localStorage.getItem('maw-sidebar-collapsed') === 'true') {
     $('#app').classList.add('sidebar-collapsed');
-    $('#toggle-sidebar')?.setAttribute('aria-expanded', 'false');
+    const toggleBtn = $('#toggle-sidebar');
+    if (toggleBtn) {
+      toggleBtn.setAttribute('aria-expanded', 'false');
+      toggleBtn.setAttribute('aria-label', 'Open sidebar');
+      toggleBtn.title = 'Open sidebar';
+    }
   }
 
   // Handle OAuth redirect query notices.
@@ -4882,15 +5068,41 @@ $('#send-button').addEventListener('click', event => {
   }
 });
 
+$('#chat-scroll')?.addEventListener('wheel', event => {
+  // Any upward wheel immediately unlocks auto-scroll so streaming never fights the user.
+  if (event.deltaY < -2) {
+    state.autoScroll = false;
+    updateScrollButton();
+  }
+}, { passive: true });
 $('#chat-scroll')?.addEventListener('scroll', () => {
   const panel = $('#chat-scroll');
-  state.autoScroll = isNearBottom(panel);
+  if (!panel) return;
+  const curTop = panel.scrollTop;
+  if (!state.isProgrammaticScroll) {
+    if (curTop < state.lastChatScrollTop - 3) {
+      state.autoScroll = false;
+    } else if (isNearBottom(panel, 48)) {
+      state.autoScroll = true;
+    }
+  }
+  state.lastChatScrollTop = curTop;
   updateScrollButton();
 }, { passive: true });
 $('#chat-scroll')?.addEventListener('touchstart', () => {
-  // Let users scroll up freely during mobile streaming without fighting them.
+  state.touchScrolling = true;
+}, { passive: true });
+$('#chat-scroll')?.addEventListener('touchend', () => {
+  state.touchScrolling = false;
   const panel = $('#chat-scroll');
-  if (panel && !isNearBottom(panel, 70)) state.autoScroll = false;
+  if (panel) {
+    state.autoScroll = isNearBottom(panel, 48);
+    state.lastChatScrollTop = panel.scrollTop;
+    updateScrollButton();
+  }
+}, { passive: true });
+$('#chat-scroll')?.addEventListener('touchcancel', () => {
+  state.touchScrolling = false;
 }, { passive: true });
 $('#scroll-bottom-btn')?.addEventListener('click', () => {
   state.autoScroll = true;
