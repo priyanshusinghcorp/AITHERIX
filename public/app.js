@@ -1731,8 +1731,8 @@ function setView(view) {
   closeMobileSidebar();
 }
 
-const SIDEBAR_OPEN_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><rect x="3" y="3" width="6" height="18" rx="1" fill="currentColor" fill-opacity="0.22" stroke="none"/><line x1="9" y1="3" x2="9" y2="21"/><path d="m16 15-3-3 3-3"/></svg>';
-const SIDEBAR_CLOSED_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/><path d="m14 9 3 3-3 3"/></svg>';
+const SIDEBAR_OPEN_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><rect x="3" y="3" width="6.5" height="18" rx="2" fill="currentColor" fill-opacity="0.18" stroke="none"/><line x1="9.5" y1="3" x2="9.5" y2="21"/></svg>';
+const SIDEBAR_CLOSED_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="9.5" y1="3" x2="9.5" y2="21"/></svg>';
 
 function syncSidebarButton(btn, isOpen, openLabel = 'Open sidebar', closeLabel = 'Collapse sidebar') {
   if (!btn) return;
@@ -5227,7 +5227,10 @@ $('#save-memory').addEventListener('click', saveMemory);
 $('#create-checkpoint').addEventListener('click', createCheckpoint);
 
 $('#open-sidebar').addEventListener('click', openMobileSidebar);
-$('#close-sidebar').addEventListener('click', closeMobileSidebar);
+$('#close-sidebar').addEventListener('click', () => {
+  if (window.innerWidth <= 760) closeMobileSidebar();
+  else toggleDesktopSidebar();
+});
 $('#toggle-sidebar')?.addEventListener('click', toggleDesktopSidebar);
 $('#mobile-scrim').addEventListener('click', closeMobileSidebar);
 $$('[data-view]').forEach(button => button.addEventListener('click', () => setView(button.dataset.view)));

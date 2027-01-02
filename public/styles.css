@@ -283,6 +283,7 @@ svg { display: block; flex-shrink: 0; }
 }
 .app-shell.sidebar-collapsed { grid-template-columns: 0px minmax(0, 1fr); }
 .app-shell.sidebar-collapsed .sidebar { opacity: 0; pointer-events: none; overflow: hidden; padding-inline: 0; border-right: 0; }
+.app-shell:not(.sidebar-collapsed) .sidebar-expand-btn { display: none !important; }
 
 .sidebar {
   display: flex;
