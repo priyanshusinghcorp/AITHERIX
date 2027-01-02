@@ -594,12 +594,12 @@ svg { display: block; flex-shrink: 0; }
   top: 0;
   left: 0;
   right: 0;
-  height: 58px;
+  height: 46px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 0 22px;
+  padding: 0 18px;
   border-bottom: 0;
   background: var(--bg);
   backdrop-filter: blur(16px);
@@ -638,7 +638,9 @@ svg { display: block; flex-shrink: 0; }
 .crumb-root { white-space: nowrap; }
 .crumb-slash { color: var(--muted-2); }
 .breadcrumb strong { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.topbar-actions { gap: 4px; flex-shrink: 0; }
+.topbar-actions { gap: 3px; flex-shrink: 0; }
+.topbar .icon-button { width: 32px; height: 32px; }
+.topbar .icon-button svg { width: 16px; height: 16px; }
 
 .save-indicator {
   display: inline-flex;
@@ -771,7 +773,7 @@ svg { display: block; flex-shrink: 0; }
   overflow-anchor: none;
   overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
-  padding: 74px 24px 16px;
+  padding: 60px 24px 16px;
 }
 .messages {
   max-width: 840px;
@@ -2349,7 +2351,7 @@ mark.tts-word-mark {
 
 .toast-region {
   position: fixed;
-  top: calc(64px + env(safe-area-inset-top));
+  top: calc(52px + env(safe-area-inset-top));
   left: 50%;
   transform: translateX(-50%);
   z-index: 300;
@@ -2463,11 +2465,11 @@ mark.tts-word-mark {
   .row-actions, .chat-row-actions { opacity: 0.78; }
   .nav-item, .project-row, .chat-row { min-height: 44px; font-size: 13.5px; }
 
-  .topbar { min-height: 56px; padding: 0 12px; gap: 8px; }
-  .crumb-root { display: inline; font-weight: 700; letter-spacing: 0.04em; color: var(--text); font-size: 14.5px; }
+  .topbar { height: 46px; min-height: 46px; padding: 0 10px; gap: 6px; }
+  .crumb-root { display: inline; font-weight: 700; letter-spacing: 0.04em; color: var(--text); font-size: 14px; }
   .crumb-slash, #active-project-name { display: none !important; }
-  .topbar-actions .icon-button { width: 38px; height: 38px; }
-  #open-sidebar, #close-sidebar { width: 42px; height: 42px; }
+  .topbar-actions .icon-button { width: 34px; height: 34px; }
+  #open-sidebar, #close-sidebar { width: 36px; height: 36px; }
   .save-indicator { padding: 4px 8px; font-size: 11px; margin-right: 0; }
 
   .provider-status { display: none; }
@@ -2545,7 +2547,7 @@ mark.tts-word-mark {
   .shortcuts-list { grid-template-columns: 1fr; }
 
   .toast-region {
-    top: calc(60px + env(safe-area-inset-top));
+    top: calc(50px + env(safe-area-inset-top));
     left: 50%;
     right: auto;
     bottom: auto;
@@ -3774,7 +3776,7 @@ mark.tts-word-mark {
     position: fixed;
     left: 10px;
     right: 10px;
-    top: 62px;
+    top: 52px;
     bottom: auto;
     width: auto;
     max-height: calc(100dvh - 110px - env(safe-area-inset-bottom));
