@@ -601,19 +601,25 @@ svg { display: block; flex-shrink: 0; }
   gap: 12px;
   padding: 0 22px;
   border-bottom: 0;
-  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.7) 0%, rgba(0, 0, 0, 0.34) 70%, transparent 100%);
-  backdrop-filter: blur(10px);
+  background: var(--bg);
   z-index: 20;
   opacity: 1;
   transform: translateY(0);
-  transition: opacity 0.22s ease, transform 0.22s ease;
+  transition: opacity 0.2s ease, transform 0.2s ease;
 }
-:root[data-theme="light"] .topbar {
-  background: linear-gradient(to bottom, rgba(255, 255, 255, 0.76) 0%, rgba(255, 255, 255, 0.38) 70%, transparent 100%);
+.topbar::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 22px;
+  background: linear-gradient(to bottom, var(--bg) 0%, transparent 100%);
+  pointer-events: none;
 }
 .topbar.topbar-hidden {
   opacity: 0;
-  transform: translateY(-8px);
+  transform: translateY(-6px);
   pointer-events: none;
 }
 .main-panel:has(#chat-view.hidden) .topbar {
@@ -622,6 +628,9 @@ svg { display: block; flex-shrink: 0; }
   transform: none;
   pointer-events: auto;
   background: var(--bg);
+}
+.main-panel:has(#chat-view.hidden) .topbar::after {
+  display: none;
 }
 .topbar-left, .topbar-actions, .breadcrumb { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .breadcrumb { font-size: 13.5px; gap: 8px; }
