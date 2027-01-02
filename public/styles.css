@@ -594,35 +594,41 @@ svg { display: block; flex-shrink: 0; }
   top: 0;
   left: 0;
   right: 0;
-  height: 46px;
+  height: 58px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 0 18px;
+  padding: 0 22px;
   border-bottom: 0;
-  background: var(--bg);
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.7) 0%, rgba(0, 0, 0, 0.34) 70%, transparent 100%);
+  backdrop-filter: blur(10px);
   z-index: 20;
   opacity: 1;
-  transition: opacity 0.15s ease;
+  transform: translateY(0);
+  transition: opacity 0.22s ease, transform 0.22s ease;
+}
+:root[data-theme="light"] .topbar {
+  background: linear-gradient(to bottom, rgba(255, 255, 255, 0.76) 0%, rgba(255, 255, 255, 0.38) 70%, transparent 100%);
 }
 .topbar.topbar-hidden {
   opacity: 0;
+  transform: translateY(-8px);
   pointer-events: none;
 }
 .main-panel:has(#chat-view.hidden) .topbar {
   position: relative;
   opacity: 1;
+  transform: none;
   pointer-events: auto;
+  background: var(--bg);
 }
 .topbar-left, .topbar-actions, .breadcrumb { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .breadcrumb { font-size: 13.5px; gap: 8px; }
 .crumb-root { white-space: nowrap; }
 .crumb-slash { color: var(--muted-2); }
 .breadcrumb strong { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.topbar-actions { gap: 3px; flex-shrink: 0; }
-.topbar .icon-button { width: 32px; height: 32px; }
-.topbar .icon-button svg { width: 16px; height: 16px; }
+.topbar-actions { gap: 4px; flex-shrink: 0; }
 
 .save-indicator {
   display: inline-flex;
@@ -755,7 +761,7 @@ svg { display: block; flex-shrink: 0; }
   overflow-anchor: none;
   overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
-  padding: 60px 24px 16px;
+  padding: 74px 24px 16px;
 }
 .messages {
   max-width: 840px;
@@ -2333,7 +2339,7 @@ mark.tts-word-mark {
 
 .toast-region {
   position: fixed;
-  top: calc(52px + env(safe-area-inset-top));
+  top: calc(64px + env(safe-area-inset-top));
   left: 50%;
   transform: translateX(-50%);
   z-index: 300;
@@ -2447,11 +2453,11 @@ mark.tts-word-mark {
   .row-actions, .chat-row-actions { opacity: 0.78; }
   .nav-item, .project-row, .chat-row { min-height: 44px; font-size: 13.5px; }
 
-  .topbar { height: 46px; min-height: 46px; padding: 0 10px; gap: 6px; }
-  .crumb-root { display: inline; font-weight: 700; letter-spacing: 0.04em; color: var(--text); font-size: 14px; }
+  .topbar { height: 56px; min-height: 56px; padding: 0 12px; gap: 8px; }
+  .crumb-root { display: inline; font-weight: 700; letter-spacing: 0.04em; color: var(--text); font-size: 14.5px; }
   .crumb-slash, #active-project-name { display: none !important; }
-  .topbar-actions .icon-button { width: 34px; height: 34px; }
-  #open-sidebar, #close-sidebar { width: 36px; height: 36px; }
+  .topbar-actions .icon-button { width: 38px; height: 38px; }
+  #open-sidebar, #close-sidebar { width: 42px; height: 42px; }
   .save-indicator { padding: 4px 8px; font-size: 11px; margin-right: 0; }
 
   .provider-status { display: none; }
@@ -2529,7 +2535,7 @@ mark.tts-word-mark {
   .shortcuts-list { grid-template-columns: 1fr; }
 
   .toast-region {
-    top: calc(50px + env(safe-area-inset-top));
+    top: calc(60px + env(safe-area-inset-top));
     left: 50%;
     right: auto;
     bottom: auto;
@@ -3119,11 +3125,6 @@ mark.tts-word-mark {
   :root[data-theme="light"] .topbar,
   :root[data-theme="light"] .app-footer {
     background: #ffffff;
-  }
-}
-@media (min-width: 761px) {
-  .topbar {
-    background: var(--bg);
   }
 }
 .message-row.user .message-avatar {
@@ -3758,7 +3759,7 @@ mark.tts-word-mark {
     position: fixed;
     left: 10px;
     right: 10px;
-    top: 52px;
+    top: 62px;
     bottom: auto;
     width: auto;
     max-height: calc(100dvh - 110px - env(safe-area-inset-bottom));
