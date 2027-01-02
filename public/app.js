@@ -1360,25 +1360,26 @@ function syncSortMenuUi() {
   });
 }
 
+const DRAG_GRIP_SVG = '<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><circle cx="5.5" cy="3.5" r="1.2"/><circle cx="10.5" cy="3.5" r="1.2"/><circle cx="5.5" cy="8" r="1.2"/><circle cx="10.5" cy="8" r="1.2"/><circle cx="5.5" cy="12.5" r="1.2"/><circle cx="10.5" cy="12.5" r="1.2"/></svg>';
+
 function renderChats() {
   syncSortMenuUi();
   const q = state.chatSearch.trim().toLowerCase();
   const filtered = q ? state.conversations.filter(c => (c.title || '').toLowerCase().includes(q)) : state.conversations;
   const list = getSortedConversations(filtered);
   const isManual = state.chatSort === 'manual' && !q;
-  $('#chat-list').innerHTML = list.map((chat, idx) => {
+  $('#chat-list').innerHTML = list.map(chat => {
     const isActive = chat.id === state.activeConversation?.id;
-    const moveBtns = isManual
-      ? `<button type="button" class="mini-icon-button" data-move-chat-up="${escapeHtml(chat.id)}" title="Move up" aria-label="Move up" ${idx === 0 ? 'disabled' : ''}>↑</button>
-         <button type="button" class="mini-icon-button" data-move-chat-down="${escapeHtml(chat.id)}" title="Move down" aria-label="Move down" ${idx === list.length - 1 ? 'disabled' : ''}>↓</button>`
+    const dragHandle = isManual
+      ? `<span class="chat-drag-handle" data-drag-chat="${escapeHtml(chat.id)}" title="Drag to reorder" aria-label="Drag to reorder">${DRAG_GRIP_SVG}</span>`
       : '';
-    return `<div class="chat-row-wrap ${isActive ? 'active' : ''}">
+    return `<div class="chat-row-wrap ${isActive ? 'active' : ''}${isManual ? ' manual-sortable' : ''}" data-chat-wrap="${escapeHtml(chat.id)}">
+      ${dragHandle}
       <button type="button" class="chat-row ${isActive ? 'active' : ''}" data-chat="${escapeHtml(chat.id)}">
         <span class="row-icon" aria-hidden="true">${ICONS.chat}</span>
         <span class="row-name">${escapeHtml(chat.title || 'New chat')}</span>
       </button>
       <div class="chat-row-actions">
-        ${moveBtns}
         <button type="button" class="mini-icon-button" data-rename-chat="${escapeHtml(chat.id)}" title="Rename chat" aria-label="Rename conversation">${ICONS.edit}</button>
         <button type="button" class="mini-icon-button danger" data-delete-chat="${escapeHtml(chat.id)}" title="Delete chat" aria-label="Delete conversation">${ICONS.trash}</button>
       </div>
@@ -3211,11 +3212,14 @@ function showModal(title, description, content, actionLabel, onAction, options =
   const extraLeft = options.leftAction
     ? `<button type="button" class="subtle-button danger-text left-action" id="modal-left-action">${escapeHtml(options.leftAction.label)}</button>`
     : '';
-  host.innerHTML = `
-    <div class="modal-head">
+  const headHtml = options.hideHeader
+    ? `<div class="modal-head modal-head-compact"><div></div><button type="button" class="modal-close" id="modal-close" aria-label="Close modal">×</button></div>`
+    : `<div class="modal-head">
       <div><h2 id="modal-title">${escapeHtml(title)}</h2>${description ? `<p>${escapeHtml(description)}</p>` : ''}</div>
       <button type="button" class="modal-close" id="modal-close" aria-label="Close modal">×</button>
-    </div>
+    </div>`;
+  host.innerHTML = `
+    ${headHtml}
     ${content}
     <div class="modal-actions">
       ${extraLeft}
@@ -4724,8 +4728,8 @@ async function showGlobalSearchModal() {
     return;
   }
   showModal(
-    'Search workspace',
-    'Search across chat titles, message contents, and project files.',
+    '',
+    '',
     `<div>
       <input id="gs-input" class="modal-input" type="search" placeholder="Search chats, messages, or files…" style="width:100%" autocomplete="off" />
       <div class="gs-filter-tabs" role="tablist" aria-label="Filter search results">
@@ -4738,7 +4742,7 @@ async function showGlobalSearchModal() {
     </div>`,
     'Close',
     async close => close(),
-    { hideCancel: true }
+    { hideCancel: true, hideHeader: true }
   );
   const inp = $('#gs-input');
   const resEl = $('#gs-results');
@@ -4748,11 +4752,30 @@ async function showGlobalSearchModal() {
   let lastQuery = '';
   const projName = id => state.projects.find(p => p.id === id)?.name || '';
 
+  const rankByQuery = (text, q) => {
+    const val = String(text || '').trim().toLowerCase();
+    const query = String(q || '').trim().toLowerCase();
+    if (!query) return 99;
+    if (val === query) return 0;
+    if (val.startsWith(query)) return 1;
+    const esc = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp(`\\b${esc}`, 'i').test(val)) return 2;
+    const idx = val.indexOf(query);
+    if (idx !== -1) return 3 + Math.min(idx / 1000, 0.99);
+    return 10;
+  };
+
   const renderResults = () => {
     if (!lastData) return;
-    const convs = (activeFilter === 'all' || activeFilter === 'chats') ? (lastData.conversations || []) : [];
-    const msgs = (activeFilter === 'all' || activeFilter === 'messages') ? (lastData.messages || []) : [];
-    const files = (activeFilter === 'all' || activeFilter === 'files') ? (lastData.files || []) : [];
+    const convs = (activeFilter === 'all' || activeFilter === 'chats')
+      ? [...(lastData.conversations || [])].sort((a, b) => rankByQuery(a.title, lastQuery) - rankByQuery(b.title, lastQuery))
+      : [];
+    const msgs = (activeFilter === 'all' || activeFilter === 'messages')
+      ? [...(lastData.messages || [])].sort((a, b) => rankByQuery(a.snippet || a.conversation_title, lastQuery) - rankByQuery(b.snippet || b.conversation_title, lastQuery))
+      : [];
+    const files = (activeFilter === 'all' || activeFilter === 'files')
+      ? [...(lastData.files || [])].sort((a, b) => rankByQuery(a.name, lastQuery) - rankByQuery(b.name, lastQuery))
+      : [];
     let html = '';
 
     if (convs.length) {
@@ -5248,11 +5271,76 @@ document.addEventListener('click', event => {
     $('#chat-sort-menu')?.classList.add('hidden');
     $('#chat-sort-btn')?.setAttribute('aria-expanded', 'false');
   }
-  const moveUp = event.target.closest('[data-move-chat-up]');
-  if (moveUp) { event.stopPropagation(); moveManualChat(moveUp.dataset.moveChatUp, -1); return; }
-  const moveDown = event.target.closest('[data-move-chat-down]');
-  if (moveDown) { event.stopPropagation(); moveManualChat(moveDown.dataset.moveChatDown, 1); return; }
 });
+
+// Pointer-based drag-to-reorder for manual chat sorting (works on desktop & mobile).
+(() => {
+  let dragId = null;
+  let dragWrap = null;
+  let overWrap = null;
+  let insertAfter = false;
+
+  const clearIndicators = () => {
+    $$('#chat-list .drag-over-top, #chat-list .drag-over-bottom').forEach(el => {
+      el.classList.remove('drag-over-top', 'drag-over-bottom');
+    });
+  };
+
+  document.addEventListener('pointerdown', event => {
+    const handle = event.target.closest('[data-drag-chat]');
+    if (!handle || state.chatSort !== 'manual') return;
+    const wrap = handle.closest('[data-chat-wrap]');
+    if (!wrap) return;
+    event.preventDefault();
+    dragId = handle.dataset.dragChat;
+    dragWrap = wrap;
+    dragWrap.classList.add('is-dragging');
+    handle.setPointerCapture?.(event.pointerId);
+  });
+
+  document.addEventListener('pointermove', event => {
+    if (!dragId || !dragWrap) return;
+    const el = document.elementFromPoint(event.clientX, event.clientY);
+    const targetWrap = el?.closest?.('#chat-list [data-chat-wrap]');
+    clearIndicators();
+    if (!targetWrap || targetWrap === dragWrap) {
+      overWrap = null;
+      return;
+    }
+    const rect = targetWrap.getBoundingClientRect();
+    insertAfter = event.clientY > rect.top + rect.height / 2;
+    targetWrap.classList.add(insertAfter ? 'drag-over-bottom' : 'drag-over-top');
+    overWrap = targetWrap;
+  });
+
+  const finishDrag = () => {
+    if (!dragId || !dragWrap) return;
+    const targetId = overWrap?.dataset?.chatWrap || null;
+    dragWrap.classList.remove('is-dragging');
+    clearIndicators();
+    if (targetId && targetId !== dragId) {
+      const ordered = getSortedConversations(state.conversations).map(c => c.id);
+      const fromIdx = ordered.indexOf(dragId);
+      if (fromIdx !== -1) {
+        ordered.splice(fromIdx, 1);
+        let toIdx = ordered.indexOf(targetId);
+        if (toIdx !== -1) {
+          if (insertAfter) toIdx += 1;
+          ordered.splice(toIdx, 0, dragId);
+          state.chatManualOrder = ordered;
+          localStorage.setItem('maw-chat-manual-order', JSON.stringify(ordered));
+          renderChats();
+        }
+      }
+    }
+    dragId = null;
+    dragWrap = null;
+    overWrap = null;
+  };
+
+  document.addEventListener('pointerup', finishDrag);
+  document.addEventListener('pointercancel', finishDrag);
+})();
 
 $('#chat-search')?.addEventListener('input', event => {
   state.chatSearch = event.target.value || '';
