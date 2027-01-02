@@ -258,22 +258,35 @@ const ceMissing = await (await call('/api/auth/check-email', { method: 'POST', b
 assert.equal(ceMissing.exists, false);
 assert.equal((await call('/api/auth/check-email', { method: 'POST', body: JSON.stringify({ email: 'bad' }) })).status, 400);
 
-// 13. Profile update rejects SVG data URLs and resets email_verified when email changes.
+// 13. Profile update rejects SVG data URLs, requires current password to change email, and resets email_verified.
 const badAvatar = await call('/api/user/profile', {
   method: 'PATCH',
   body: JSON.stringify({ name: 'Bob', email: 'bob@example.com', avatarUrl: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=' }),
 }, cookieB);
 assert.equal(badAvatar.status, 400, 'SVG avatar data URLs must be rejected.');
 await DB.prepare('UPDATE users SET email_verified = 1 WHERE email = ?').bind('bob@example.com').run();
-const changedProfile = await call('/api/user/profile', {
+const unauthEmailChange = await call('/api/user/profile', {
   method: 'PATCH',
   body: JSON.stringify({ name: 'Bobby', email: 'bobby-new@example.com', avatarUrl: '' }),
+}, cookieB);
+assert.equal(unauthEmailChange.status, 401, 'Changing email without currentPassword must be rejected.');
+const changedProfile = await call('/api/user/profile', {
+  method: 'PATCH',
+  body: JSON.stringify({ name: 'Bobby', email: 'bobby-new@example.com', avatarUrl: '', currentPassword: 'password456' }),
 }, cookieB);
 assert.equal(changedProfile.status, 200);
 const changedUser = (await changedProfile.json()).user;
 assert.equal(changedUser.name, 'Bobby');
 assert.equal(changedUser.email, 'bobby-new@example.com');
 assert.equal(changedUser.emailVerified, false, 'Changing email must clear email_verified.');
+
+// 13b. Cross-user vaultKeyId on custom-models must be rejected.
+const bobVault = await (await call('/api/vault', {}, cookieB)).json();
+const crossVaultModel = await call('/api/custom-models', {
+  method: 'POST',
+  body: JSON.stringify({ provider: 'gemini', modelId: 'stolen-model', vaultKeyId: bobVault.keys[0].id }),
+}, cookieA);
+assert.equal(crossVaultModel.status, 404, 'Users must not reference another user vault key.');
 
 // 14. Guest chat streaming: failed upstream does not burn a free message, then allows exactly 3 messages.
 env._failGuestStream = true;

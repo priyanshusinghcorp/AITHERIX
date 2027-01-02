@@ -208,11 +208,15 @@ function budgetMultiFileContent(content, maxChars) {
     let fitted = body;
     let suffix = '';
     if (body.length > limit) {
-      // Keep both head and tail when a single file exceeds its fair share.
-      const headLen = Math.floor(limit * 0.72);
-      const tailLen = Math.max(40, limit - headLen - 64);
-      const omitted = body.length - headLen - tailLen;
-      fitted = `${body.slice(0, headLen)}\n…[truncated ${omitted} chars to fit model context]…\n${body.slice(-tailLen)}`;
+      if (limit >= 260) {
+        // Keep both head and tail when a single file exceeds its fair share.
+        const headLen = Math.floor(limit * 0.72);
+        const tailLen = Math.max(40, limit - headLen - 64);
+        const omitted = body.length - headLen - tailLen;
+        fitted = `${body.slice(0, headLen)}\n…[truncated ${omitted} chars to fit model context]…\n${body.slice(-tailLen)}`;
+      } else {
+        fitted = `${body.slice(0, Math.max(60, limit))}\n…[trimmed]`;
+      }
       suffix = ' [CONTEXT-TRIMMED]';
     }
     const endLabel = headerMeta.split(' (')[0];

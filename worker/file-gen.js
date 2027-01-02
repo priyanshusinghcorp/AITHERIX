@@ -338,6 +338,11 @@ export async function extractZipEntries(inputBytes, {
     let dataBytes = null;
     try {
       if (method === 0) {
+        if (compSlice.byteLength > maxEntryBytes) {
+          skippedBinary++;
+          entries.push({ name: cleanPath, content: '', size: compSlice.byteLength, binary: true, skipped: 'too_large' });
+          continue;
+        }
         dataBytes = compSlice;
       } else if (method === 8) {
         dataBytes = await inflateRawBytes(compSlice, maxEntryBytes);
@@ -349,6 +354,12 @@ export async function extractZipEntries(inputBytes, {
     } catch {
       skippedBinary++;
       entries.push({ name: cleanPath, content: '', size: uncompSize, binary: true, skipped: 'decompress_error' });
+      continue;
+    }
+
+    if (totalReadBytes + dataBytes.byteLength > maxTotalBytes) {
+      truncated = true;
+      entries.push({ name: cleanPath, content: '', size: dataBytes.byteLength, binary: false, skipped: 'budget' });
       continue;
     }
 
@@ -399,7 +410,7 @@ function sanitizePdfText(text) {
       out += PDF_UNICODE_MAP[ch];
       continue;
     }
-    const code = ch.charCodeAt(0);
+    const code = ch.codePointAt(0);
     if (code === 0x09) {
       out += '  ';
     } else if (code >= 0x20 && code <= 0x7e) {
@@ -412,6 +423,16 @@ function sanitizePdfText(text) {
     }
   }
   return out;
+}
+
+// Type1 WinAnsiEncoding expects single Latin-1 bytes, not multi-byte UTF-8.
+function toLatin1Bytes(str) {
+  const bytes = new Uint8Array(str.length);
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i);
+    bytes[i] = code <= 0xff ? code : 0x3f;
+  }
+  return bytes;
 }
 
 function escapePdfString(text) {
@@ -495,18 +516,23 @@ function parsePdfLines(content, title = '') {
       blocks.push({ kind: 'rule' });
       continue;
     }
+    const stripInlineMd = s => s
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '$1')
+      .replace(/\*\*(.*?)\*\*/g, '$1')
+      .replace(/(^|[^*\w])\*([^*\n]+)\*/g, '$1$2')
+      .replace(/`([^`]+)`/g, '$1');
     const headingMatch = trimmed.match(/^(#{1,3})\s+(.+)$/);
     if (headingMatch) {
       const level = headingMatch[1].length;
-      blocks.push({ kind: level === 1 ? 'h1' : level === 2 ? 'h2' : 'h3', text: headingMatch[2].replace(/\*\*/g, '') });
+      blocks.push({ kind: level === 1 ? 'h1' : level === 2 ? 'h2' : 'h3', text: stripInlineMd(headingMatch[2]) });
       continue;
     }
     const bulletMatch = trimmed.match(/^[-*+]\s+(.+)$/);
     if (bulletMatch) {
-      blocks.push({ kind: 'bullet', text: bulletMatch[1].replace(/\*\*/g, '') });
+      blocks.push({ kind: 'bullet', text: stripInlineMd(bulletMatch[1]) });
       continue;
     }
-    blocks.push({ kind: 'body', text: trimmed.replace(/\*\*(.*?)\*\*/g, '$1').replace(/`([^`]+)`/g, '$1') });
+    blocks.push({ kind: 'body', text: stripInlineMd(trimmed) });
   }
 
   return blocks;
@@ -616,7 +642,7 @@ export function generatePdfBytes({ title = '', content = '' } = {}) {
     const footerText = `Page ${i + 1} of ${totalPages}`;
     ops.push(`0.45 0.48 0.54 rg BT /F1 8.5 Tf 1 0 0 1 ${pageWidth - marginX - 58} 28 Tm (${escapePdfString(footerText)}) Tj ET 0 g`);
     const streamStr = ops.join('\n');
-    const streamBytes = encoder.encode(streamStr);
+    const streamBytes = toLatin1Bytes(streamStr);
 
     const pageObjId = objects.length + 1;
     const contentObjId = pageObjId + 1;
@@ -634,13 +660,13 @@ export function generatePdfBytes({ title = '', content = '' } = {}) {
   objects[1] = `<< /Type /Pages /Kids [${pageIds.join(' ')}] /Count ${totalPages} >>`;
 
   const chunks = [];
-  chunks.push(encoder.encode('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n'));
+  chunks.push(toLatin1Bytes('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n'));
   const offsets = [0];
   let byteOffset = chunks[0].byteLength;
 
   for (let i = 0; i < objects.length; i++) {
     offsets.push(byteOffset);
-    const body = encoder.encode(`${i + 1} 0 obj\n${objects[i]}\nendobj\n`);
+    const body = toLatin1Bytes(`${i + 1} 0 obj\n${objects[i]}\nendobj\n`);
     chunks.push(body);
     byteOffset += body.byteLength;
   }
@@ -667,10 +693,9 @@ function stripSingleOuterCodeFence(text) {
 function parseZipEntriesFromText(text, fallbackName = 'content.txt') {
   const raw = String(text || '').replace(/\r\n/g, '\n');
 
-  // 1) Support flexible file separator lines:
-  //    ---FILE: path---, --- FILE: path ---, === FILE: path ===,
-  //    // --- FILE: path ---, # --- FILE: path ---, <!-- FILE: path -->
-  const markerRe = /^[ \t]*(?:(?:\/\/|#|\/\*|<!--)\s*)?(?:[-=]{3,}\s*FILE\s*:\s*(.+?)\s*(?:[-=]{3,}|-->|\*\/)?|FILE\s*:\s*([A-Za-z0-9_./-]+\.[A-Za-z0-9_-]+))[ \t]*$/gim;
+  // Support explicit file separator markers like ---FILE: path--- or === FILE: path ===.
+  // Require uppercase FILE: when there are no delimiter dashes so ordinary prose/code doesn't split.
+  const markerRe = /^[ \t]*(?:(?:\/\/|#|\/\*|<!--)\s*)?(?:[-=]{3,}\s*[Ff][Ii][Ll][Ee]\s*:\s*(.+?)\s*(?:[-=]{3,}|-->|\*\/)?|FILE\s*:\s*([A-Za-z0-9_./-]+\.[A-Za-z0-9_-]+))[ \t]*$/gm;
   const matches = [...raw.matchAll(markerRe)];
   if (matches.length) {
     const entries = [];

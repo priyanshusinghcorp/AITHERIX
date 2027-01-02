@@ -3,7 +3,6 @@ const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 
 // Inline SVG icons
 const ICONS = {
-  spark: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M2 12h20M4.93 4.93l14.14 14.14M19.07 4.93L4.93 19.07"/></svg>`,
   chat: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`,
   file: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/></svg>`,
   edit: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>`,
@@ -25,7 +24,6 @@ const ICONS = {
   search: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>`,
   warn: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>`,
   image: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>`,
-  key: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>`,
   download: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`,
 };
 
@@ -155,14 +153,14 @@ const state = {
   view: 'chat', files: [], activeFile: null, fileContent: '', fileDirty: false,
   fileSearch: '', memory: { summary: '', currentTask: '', completed: [], decisions: [], nextSteps: [] },
   memoryDirty: false, attached: [], checkpoints: [], sending: false, abortController: null,
-  chatSearch: '', chatSort: localStorage.getItem('maw-chat-sort') || 'updated',
+  chatSort: localStorage.getItem('maw-chat-sort') || 'updated',
   chatManualOrder: (() => { try { return JSON.parse(localStorage.getItem('maw-chat-manual-order') || '[]'); } catch { return []; } })(),
   codeBlocks: new Map(), tableData: new Map(), autoScroll: true, speakingMessageId: null,
   ttsRunId: 0, ttsPrefs: loadTtsPrefs(), ttsKeepAliveTimer: null,
   ttsPaused: false, ttsChunkIndex: 0, ttsChunkTotal: 0, ttsCurrentSnippet: '', ttsSearchCursor: 0,
-  ttsWordTimer: null, ttsWordFallbackUsed: false, ttsBoundarySeen: false, ttsLastScrollAt: 0,
+  ttsWordTimer: null, ttsResumeWordStepper: null, ttsBoundarySeen: false, ttsLastScrollAt: 0,
   touchScrolling: false, scrollRafId: null, lastChatScrollTop: 0, isProgrammaticScroll: false, lastTopbarToggleAt: 0,
-  activeRecognition: null, voiceStopTimer: null, voiceSessionId: 0, voiceStopping: false,
+  activeRecognition: null, voiceStopTimer: null, voiceSessionId: 0,
   activePreviewUrl: null, uploading: [],
   capFilter: 'all', byokKeys: loadByokKeys(),
   vaultKeys: [], customModels: [],
@@ -420,8 +418,22 @@ function getRankedVoices(targetLang = 'en-US') {
   return all.filter(v => !ROBOTIC_VOICE_RE.test(v?.name || ''));
 }
 
-function getEnglishVoices() {
-  return getRankedVoices('en-US');
+function splitUserPromptAndFiles(content = '') {
+  const raw = String(content || '');
+  const match = raw.match(/\n\n(?:===== BEGIN FILE \d+\/\d+:|\[Attached file:)/);
+  if (!match || match.index === undefined) return { prompt: raw, filesSuffix: '' };
+  return { prompt: raw.slice(0, match.index), filesSuffix: raw.slice(match.index) };
+}
+
+function getVisibleUserContent(content = '') {
+  return splitUserPromptAndFiles(content).prompt;
+}
+
+function getMimeFromDataUrl(dataUrl = '', fallback = '') {
+  const m = String(dataUrl || '').match(/^data:([^;]+);base64,/i);
+  if (!m) return fallback;
+  const mime = m[1].toLowerCase();
+  return mime === 'image/jpg' ? 'image/jpeg' : mime;
 }
 
 function pickBestVoice(preferredName = '', targetLang = 'en-US') {
@@ -437,10 +449,6 @@ function pickBestVoice(preferredName = '', targetLang = 'en-US') {
     }
   }
   return voices[0];
-}
-
-function pickAmericanVoice(preferredName = '') {
-  return pickBestVoice(preferredName, 'en-US');
 }
 
 function splitSpeechChunks(text, maxLen = 190) {
@@ -747,9 +755,11 @@ function togglePauseReadAloud() {
     if (state.ttsPaused) {
       speechSynthesis.resume();
       state.ttsPaused = false;
+      if (typeof state.ttsResumeWordStepper === 'function') state.ttsResumeWordStepper();
     } else {
       speechSynthesis.pause();
       state.ttsPaused = true;
+      clearTtsWordTimer();
     }
     updateTtsPlayerBar();
   } catch { /* ignore */ }
@@ -769,6 +779,7 @@ function stopReadAloud() {
   state.ttsChunkTotal = 0;
   state.ttsCurrentSnippet = '';
   state.ttsSearchCursor = 0;
+  state.ttsResumeWordStepper = null;
   clearTtsKeepAlive();
   clearSpeakingHighlight();
   if ('speechSynthesis' in window) {
@@ -795,7 +806,6 @@ function stopVoiceInput({ abort = true, refocus = false } = {}) {
   }
   const rec = state.activeRecognition;
   state.activeRecognition = null;
-  state.voiceStopping = false;
   setVoiceButtonState(false);
 
   if (rec) {
@@ -1097,7 +1107,7 @@ function messageHtml(message, index, total, previousAssistant = null, isNew = fa
     : (message.errorCard
       ? (message.errorCard.attempts?.length > 1 ? 'All providers failed' : (message.errorCard.attempts?.[0]?.providerName || (message.provider ? providerName(message.provider) : 'AI assistant')))
       : (message.provider ? providerName(message.provider) : 'AI assistant'));
-  const visibleContent = role === 'user' ? String(message.content || '').split(/\n\n\[Attached file:/)[0] : (message.content || '');
+  const visibleContent = role === 'user' ? getVisibleUserContent(message.content || '') : (message.content || '');
   let content = renderMarkdown(visibleContent, message.id || `msg-${index}`);
   if (role === 'assistant' && message.streaming) {
     content = visibleContent
@@ -1341,17 +1351,6 @@ function getSortedConversations(list) {
   return arr.sort((a, b) => new Date(b.updated_at || b.created_at || 0).getTime() - new Date(a.updated_at || a.created_at || 0).getTime());
 }
 
-function moveManualChat(chatId, delta) {
-  const ordered = getSortedConversations(state.conversations).map(c => c.id);
-  const idx = ordered.indexOf(chatId);
-  const next = idx + delta;
-  if (idx === -1 || next < 0 || next >= ordered.length) return;
-  [ordered[idx], ordered[next]] = [ordered[next], ordered[idx]];
-  state.chatManualOrder = ordered;
-  localStorage.setItem('maw-chat-manual-order', JSON.stringify(ordered));
-  renderChats();
-}
-
 function syncSortMenuUi() {
   $$('#chat-sort-menu [data-chat-sort]').forEach(btn => {
     const active = btn.dataset.chatSort === state.chatSort;
@@ -1364,10 +1363,8 @@ const DRAG_GRIP_SVG = '<svg viewBox="0 0 16 16" width="14" height="14" fill="cur
 
 function renderChats() {
   syncSortMenuUi();
-  const q = state.chatSearch.trim().toLowerCase();
-  const filtered = q ? state.conversations.filter(c => (c.title || '').toLowerCase().includes(q)) : state.conversations;
-  const list = getSortedConversations(filtered);
-  const isManual = state.chatSort === 'manual' && !q;
+  const list = getSortedConversations(state.conversations);
+  const isManual = state.chatSort === 'manual';
   $('#chat-list').innerHTML = list.map(chat => {
     const isActive = chat.id === state.activeConversation?.id;
     const dragHandle = isManual
@@ -1384,7 +1381,7 @@ function renderChats() {
         <button type="button" class="mini-icon-button danger" data-delete-chat="${escapeHtml(chat.id)}" title="Delete chat" aria-label="Delete conversation">${ICONS.trash}</button>
       </div>
     </div>`;
-  }).join('') || `<div class="empty-note">${q ? 'No matching chats.' : 'Your conversations will appear here.'}</div>`;
+  }).join('') || '<div class="empty-note">Your conversations will appear here.</div>';
 }
 
 function modelTags(model) {
@@ -1422,6 +1419,9 @@ async function ensureVisionModelForAttachment() {
   if (sameProviderVision) {
     state.selectedModel = sameProviderVision.id;
     renderModelSelectOptions();
+    if (!getFilteredModels().length && state.capFilter !== 'all') {
+      toast(`No ${state.capFilter === 'vision' ? 'vision' : 'image-generation'} models listed for ${providerName(state.selectedProvider)}. Auto-routing will pick one for you.`, 'ok');
+    }
     renderEfforts();
     updateModelPickerLabel();
     saveModelPrefs();
@@ -1520,9 +1520,6 @@ function renderModelSelectOptions() {
     }).join('');
   }
 
-  if (!filtered.length && state.capFilter !== 'all') {
-    toast(`No ${state.capFilter === 'vision' ? 'vision' : 'image-generation'} models listed for ${providerName(state.selectedProvider)}. Auto-routing will pick one for you.`, 'ok');
-  }
   renderModelCapSummary();
   updateVisionRouteHint();
 }
@@ -1768,6 +1765,7 @@ function setView(view) {
     return;
   }
   state.view = view;
+  if (view !== 'chat') $('.topbar')?.classList.remove('topbar-hidden');
   ['chat', 'files', 'memory'].forEach(name => {
     $(`#${name}-view`).classList.toggle('hidden', name !== view);
     $$(`[data-view="${name}"]`).forEach(button => button.classList.toggle('active', name === view));
@@ -2764,12 +2762,16 @@ async function uploadFiles(fileList, forChat = false) {
 
       const entry = uploaded.file;
       let dataUrl = '';
-      if (file.type.startsWith('image/')) dataUrl = await compressImageForChat(file);
+      const ext = (file.name.split('.').pop() || '').toLowerCase();
+      let mime = String(file.type || '').toLowerCase();
+      if (mime === 'image/jpg') mime = 'image/jpeg';
+      if (!mime && /^(png|jpe?g|webp|gif)$/.test(ext)) mime = ext === 'jpg' ? 'image/jpeg' : `image/${ext}`;
+      if (ext === 'zip' && !mime) mime = 'application/zip';
+      if (/^image\/(png|jpeg|jpg|webp|gif)$/i.test(mime)) {
+        dataUrl = await compressImageForChat(file);
+        mime = getMimeFromDataUrl(dataUrl, mime);
+      }
       if (forChat) {
-        const ext = (file.name.split('.').pop() || '').toLowerCase();
-        let mime = String(file.type || '').toLowerCase();
-        if (mime === 'image/jpg') mime = 'image/jpeg';
-        if (ext === 'zip' && !mime) mime = 'application/zip';
         state.attached.push({
           id: entry.id, name: file.name, type: mime, size: file.size,
           extractedText, dataUrl,
@@ -3071,7 +3073,8 @@ async function attachCurrentFile() {
     const file = state.activeFile;
     let extractedText = '';
     let dataUrl = '';
-    if (TEXT_FILE_RE.test(file.name) || (file.content_type || '').startsWith('text/')) {
+    let mime = String(file.content_type || '').toLowerCase();
+    if (TEXT_FILE_RE.test(file.name) || mime.startsWith('text/')) {
       const value = await api(`/api/files/${file.id}/content`);
       extractedText = value.content || '';
     } else {
@@ -3079,14 +3082,18 @@ async function attachCurrentFile() {
       if (!response.ok) throw new Error('Could not read this project file.');
       const blob = await response.blob();
       const browserFile = new File([blob], file.name, { type: file.content_type || blob.type });
-      if (String(file.content_type || '').startsWith('image/')) dataUrl = await fileDataUrl(browserFile);
-      else extractedText = await extractFileText(browserFile);
+      if (/^image\/(png|jpeg|jpg|webp|gif)$/i.test(mime || blob.type) || /\.(png|jpe?g|webp|gif)$/i.test(file.name)) {
+        dataUrl = await compressImageForChat(browserFile);
+        mime = getMimeFromDataUrl(dataUrl, mime || blob.type);
+      } else {
+        extractedText = await extractFileText(browserFile);
+      }
     }
     state.attached.push({
-      id: file.id, name: file.name, type: file.content_type, size: file.size,
+      id: file.id, name: file.name, type: mime, size: file.size,
       extractedText, dataUrl,
     });
-    if (dataUrl && /^image\/(png|jpeg|jpg|webp|gif)$/i.test(String(file.content_type || ''))) {
+    if (dataUrl && /^image\/(png|jpeg|jpg|webp|gif)$/i.test(mime)) {
       await ensureVisionModelForAttachment();
     }
     renderAttachmentPreview();
@@ -3497,7 +3504,7 @@ async function showSettings(initialTab = 'keys') {
         <label class="toggle-label"><input type="checkbox" id="settings-paid-toggle" ${state.showPaidModels ? 'checked' : ''}><span class="toggle"></span></label>
       </div>
       <div class="modal-form" style="margin-top:10px">
-        <label for="settings-tts-voice">Read-aloud voice (American English)</label>
+        <label for="settings-tts-voice">Read-aloud voice</label>
         <div class="byok-input-row">
           <select id="settings-tts-voice" class="modal-input" style="flex:1"></select>
           <button type="button" class="subtle-button" id="settings-tts-test">Test</button>
@@ -3505,7 +3512,7 @@ async function showSettings(initialTab = 'keys') {
         <label for="settings-tts-rate">Speaking speed</label>
         <select id="settings-tts-rate" class="modal-input">
           <option value="0.9">0.9x · Relaxed</option>
-          <option value="1">1.0x · Natural (American)</option>
+          <option value="1">1.0x · Natural</option>
           <option value="1.1">1.1x · Brisk</option>
           <option value="1.25">1.25x · Fast</option>
         </select>
@@ -3697,10 +3704,10 @@ async function showSettings(initialTab = 'keys') {
   const rateSelect = $('#settings-tts-rate');
   const populateVoices = () => {
     if (!voiceSelect) return;
-    const voices = getEnglishVoices();
+    const voices = getRankedVoices('en-US');
     const cur = state.ttsPrefs.voiceName || '';
-    const autoVoice = pickAmericanVoice('');
-    const autoLabel = autoVoice ? `Auto (${autoVoice.name})` : 'Auto (American English)';
+    const autoVoice = pickBestVoice('', 'en-US');
+    const autoLabel = autoVoice ? `Auto (${autoVoice.name})` : 'Auto (best available)';
     voiceSelect.innerHTML = `<option value="">${escapeHtml(autoLabel)}</option>` +
       voices.map(v => `<option value="${escapeHtml(v.name)}" ${v.name === cur ? 'selected' : ''}>${escapeHtml(v.name)} (${escapeHtml(v.lang)})</option>`).join('');
   };
@@ -3723,11 +3730,11 @@ async function showSettings(initialTab = 'keys') {
       return;
     }
     stopReadAloud();
-    const sample = new SpeechSynthesisUtterance('Hey there! Your American English voice is ready to go.');
-    sample.lang = 'en-US';
+    const chosen = pickBestVoice(state.ttsPrefs.voiceName, 'en-US');
+    const sample = new SpeechSynthesisUtterance('Hey there! Your read-aloud voice is ready to go.');
+    sample.lang = chosen?.lang || 'en-US';
     sample.rate = state.ttsPrefs.rate || 1;
     sample.pitch = 1;
-    const chosen = pickAmericanVoice(state.ttsPrefs.voiceName);
     if (chosen) sample.voice = chosen;
     speechSynthesis.speak(sample);
   });
@@ -3782,7 +3789,10 @@ function exportConversation() {
     return;
   }
   const markdown = `# ${state.activeConversation?.title || 'Conversation'}\n\nProject: ${state.activeProject?.name || ''}\n\n` +
-    state.messages.map(m => `## ${m.role === 'user' ? 'You' : providerName(m.provider || 'AI')}\n\n${m.content}\n`).join('\n');
+    state.messages.map(m => {
+      const body = m.role === 'user' ? getVisibleUserContent(m.content) : m.content;
+      return `## ${m.role === 'user' ? 'You' : providerName(m.provider || 'AI')}\n\n${body}\n`;
+    }).join('\n');
   downloadBlob(
     new Blob([markdown], { type: 'text/markdown' }),
     `${(state.activeConversation?.title || 'conversation').replace(/[^a-z0-9-_]+/gi, '-').toLowerCase()}.md`
@@ -3903,12 +3913,13 @@ function toggleReadAloud(messageId) {
       let wi = 0;
       const stepNext = () => {
         if (state.ttsRunId !== runId || state.ttsBoundarySeen || state.ttsPaused) return;
-        if (wi >= words.length) return;
+        if (wi >= words.length) { state.ttsResumeWordStepper = null; return; }
         const w = words[wi++];
         highlightSpeakingWord(messageId, chunkLoc, w.index, w.length, w.text);
         const msPerWord = Math.max(150, Math.min(620, (w.length * 46 + 120) / rate));
         state.ttsWordTimer = setTimeout(stepNext, msPerWord);
       };
+      state.ttsResumeWordStepper = stepNext;
       stepNext();
     };
 
@@ -4073,22 +4084,41 @@ function showProfileModal() {
     <input id="profile-name-input" class="modal-input" type="text" maxlength="80" placeholder="Your name" value="${escapeHtml(initialName)}" />
     <label for="profile-email-input">Email ID</label>
     <input id="profile-email-input" class="modal-input" type="email" maxlength="160" placeholder="you@example.com" value="${escapeHtml(initialEmail)}" />
+    <div id="profile-pw-group" class="hidden">
+      <label for="profile-current-pw">Current password (required to change email)</label>
+      <input id="profile-current-pw" class="modal-input" type="password" autocomplete="current-password" placeholder="Enter your current password" />
+    </div>
   </div>`;
 
   showModal('Profile', 'Update your profile picture, name, and email address.', content, 'Update', async close => {
     const name = $('#profile-name-input')?.value.trim() || '';
     const email = $('#profile-email-input')?.value.trim() || '';
+    const currentPassword = $('#profile-current-pw')?.value || '';
     if (!name) { toast('Name is required.', 'error'); return; }
     if (!email) { toast('Email ID is required.', 'error'); return; }
+    const emailChanged = email.toLowerCase() !== initialEmail.toLowerCase();
+    if (emailChanged && user.hasPassword && !currentPassword) {
+      toast('Enter your current password to change your email address.', 'error');
+      $('#profile-current-pw')?.focus();
+      return;
+    }
     const res = await api('/api/user/profile', {
       method: 'PATCH',
-      body: JSON.stringify({ name, email, avatarUrl: draftAvatar }),
+      body: JSON.stringify({ name, email, avatarUrl: draftAvatar, ...(emailChanged ? { currentPassword } : {}) }),
     });
     state.user = res.user || { ...state.user, name, email, avatarUrl: draftAvatar };
     updateAccountUi();
     close();
     toast('Profile updated.');
   });
+
+  const emailInputEl = $('#profile-email-input');
+  const pwGroupEl = $('#profile-pw-group');
+  const syncEmailPwPrompt = () => {
+    const changed = (emailInputEl?.value.trim().toLowerCase() || '') !== initialEmail.toLowerCase();
+    pwGroupEl?.classList.toggle('hidden', !(changed && user.hasPassword));
+  };
+  emailInputEl?.addEventListener('input', syncEmailPwPrompt);
 
   const previewEl = $('#profile-avatar-preview');
   const urlInput = $('#profile-avatar-url');
@@ -4272,10 +4302,9 @@ function showLoginScreen(notice = '') {
   setTimeout(() => ($('#login-email')?.offsetParent ? $('#login-email') : $('#login-password'))?.focus(), 80);
 }
 
-async function logout() {
+function clearWorkspaceSessionState() {
   stopReadAloud();
   stopVoiceInput();
-  try { await api('/api/auth/logout', { method: 'POST', body: '{}' }); } catch { /* ignore */ }
   state.authenticated = false;
   state.user = null;
   state.vaultKeys = [];
@@ -4294,6 +4323,11 @@ async function logout() {
   renderProjects();
   renderChats();
   renderMessages();
+}
+
+async function logout() {
+  try { await api('/api/auth/logout', { method: 'POST', body: '{}' }); } catch { /* ignore */ }
+  clearWorkspaceSessionState();
   showLoginScreen();
   toast('Logged out.');
 }
@@ -4597,7 +4631,9 @@ async function loadSecuritySection(modal) {
       if (!ok) return;
       await api('/api/auth/logout-all', { method: 'POST', body: '{}' });
       closeModal();
+      clearWorkspaceSessionState();
       showLoginScreen();
+      toast('Signed out of all devices.');
     });
     host.querySelector('#sec-export-data')?.addEventListener('click', () => {
       window.location.href = '/api/user/export';
@@ -4607,7 +4643,7 @@ async function loadSecuritySection(modal) {
       if (!ok) return;
       await api('/api/user/account', { method: 'DELETE' });
       closeModal();
-      state.user = null;
+      clearWorkspaceSessionState();
       showLoginScreen();
       toast('Account deleted.');
     });
@@ -4621,6 +4657,13 @@ async function loadPrefsAndUsage(modal) {
     const [settingsRes, usageRes] = await Promise.all([api('/api/user/settings'), api('/api/usage')]);
     const s = settingsRes.settings || {};
     state.zeroCostMode = s.zero_cost_mode !== 0;
+    if (s.auto_fallback !== undefined) {
+      state.autoFallback = s.auto_fallback !== 0;
+      const fbChk = $('#auto-fallback');
+      if (fbChk) fbChk.checked = state.autoFallback;
+      const sfbChk = modal.querySelector('#settings-fallback-toggle');
+      if (sfbChk) sfbChk.checked = state.autoFallback;
+    }
     const zToggle = modal.querySelector('#settings-zerocost-toggle');
     if (zToggle) zToggle.checked = state.zeroCostMode;
     const inst = modal.querySelector('#settings-system-instructions');
@@ -4727,6 +4770,7 @@ async function showGlobalSearchModal() {
     showLoginScreen('Log in or sign up to search your chats and files.');
     return;
   }
+  let timer = null;
   showModal(
     '',
     '',
@@ -4748,7 +4792,7 @@ async function showGlobalSearchModal() {
     </div>`,
     '',
     async close => close(),
-    { hideCancel: true, hideHeader: true }
+    { hideCancel: true, hideHeader: true, onCancel: () => clearTimeout(timer) }
   );
   const inp = $('#gs-input');
   const clearBtn = $('#gs-clear-btn');
@@ -4760,7 +4804,6 @@ async function showGlobalSearchModal() {
       inp.focus();
     }
   });
-  let timer = null;
   let activeFilter = 'all';
   let lastData = null;
   let lastQuery = '';
@@ -4858,9 +4901,13 @@ async function showGlobalSearchModal() {
     resEl.innerHTML = '<p class="tiny muted">Searching…</p>';
     timer = setTimeout(async () => {
       try {
-        lastData = await api(`/api/search?q=${encodeURIComponent(q)}`);
+        const data = await api(`/api/search?q=${encodeURIComponent(q)}`);
+        if (!resEl.isConnected) return;
+        lastData = data;
         renderResults();
-      } catch (err) { resEl.innerHTML = `<p class="tiny muted">${escapeHtml(err.message)}</p>`; }
+      } catch (err) {
+        if (resEl.isConnected) resEl.innerHTML = `<p class="tiny muted">${escapeHtml(err.message)}</p>`;
+      }
     }, 200);
   });
 }
@@ -5046,56 +5093,54 @@ async function init() {
   }
 }
 
+async function initProviderAndModels() {
+  await refreshHealth();
+  const prefs = loadModelPrefs();
+  const configured = state.providers.filter(p => p.configured);
+  if (prefs.provider && configured.some(p => p.id === prefs.provider)) {
+    state.selectedProvider = prefs.provider;
+    state.effort = prefs.effort || 'auto';
+  } else if (configured.some(p => p.id === 'groq')) {
+    state.selectedProvider = 'groq';
+  } else {
+    state.selectedProvider = configured[0]?.id || 'groq';
+  }
+  $('#provider-select').value = state.selectedProvider;
+  await loadModels(state.selectedProvider, false, prefs.model || '');
+  state.autoFallback = localStorage.getItem('maw-auto-fallback') !== 'false';
+  $('#auto-fallback').checked = state.autoFallback;
+  return configured;
+}
+
 async function startGuestWorkspace() {
   try {
-    await refreshHealth();
-    const prefs = loadModelPrefs();
-    const configured = state.providers.filter(p => p.configured);
-    if (prefs.provider && configured.some(p => p.id === prefs.provider)) {
-      state.selectedProvider = prefs.provider;
-      state.effort = prefs.effort || 'auto';
-    } else if (configured.some(p => p.id === 'groq')) {
-      state.selectedProvider = 'groq';
-    } else {
-      state.selectedProvider = configured[0]?.id || 'groq';
-    }
-    $('#provider-select').value = state.selectedProvider;
-    await loadModels(state.selectedProvider, false, prefs.model || '');
-    state.projects = [];
-    state.activeProject = null;
-    state.conversations = [];
-    state.activeConversation = null;
-    state.messages = [];
-    state.autoFallback = localStorage.getItem('maw-auto-fallback') !== 'false';
-    $('#auto-fallback').checked = state.autoFallback;
-    renderProjects();
-    renderChats();
-    renderMessages();
-  } catch (error) {
-    renderProjects();
-    renderChats();
-    renderMessages();
-  }
+    await initProviderAndModels();
+  } catch { /* show welcome screen anyway */ }
+  state.projects = [];
+  state.activeProject = null;
+  state.conversations = [];
+  state.activeConversation = null;
+  state.messages = [];
+  renderProjects();
+  renderChats();
+  renderMessages();
 }
 
 async function startWorkspace() {
   try {
-    await refreshHealth();
-    const prefs = loadModelPrefs();
-    const configured = state.providers.filter(p => p.configured);
-    if (prefs.provider && configured.some(p => p.id === prefs.provider)) {
-      state.selectedProvider = prefs.provider;
-      state.effort = prefs.effort || 'auto';
-    } else if (configured.some(p => p.id === 'groq')) {
-      state.selectedProvider = 'groq';
-    } else {
-      state.selectedProvider = configured[0]?.id || 'groq';
-    }
-    $('#provider-select').value = state.selectedProvider;
-    await loadModels(state.selectedProvider, false, prefs.model || '');
+    const [configured] = await Promise.all([
+      initProviderAndModels(),
+      api('/api/user/settings').then(res => {
+        const s = res?.settings;
+        if (!s) return;
+        state.zeroCostMode = s.zero_cost_mode !== 0;
+        if (s.auto_fallback !== undefined) {
+          state.autoFallback = s.auto_fallback !== 0;
+          $('#auto-fallback').checked = state.autoFallback;
+        }
+      }).catch(() => {}),
+    ]);
     await loadProjects();
-    state.autoFallback = localStorage.getItem('maw-auto-fallback') !== 'false';
-    $('#auto-fallback').checked = state.autoFallback;
     if (!configured.length) toast('Connect at least one AI provider in Cloudflare Secrets.', 'error');
   } catch (error) {
     toast(error.message, 'error');
@@ -5184,6 +5229,9 @@ $$('.cap-tab').forEach(tab => {
       t.setAttribute('aria-selected', String(active));
     });
     renderModelSelectOptions();
+    if (!getFilteredModels().length && state.capFilter !== 'all') {
+      toast(`No ${state.capFilter === 'vision' ? 'vision' : 'image-generation'} models listed for ${providerName(state.selectedProvider)}. Auto-routing will pick one for you.`, 'ok');
+    }
     renderEfforts();
     updateModelPickerLabel();
   });
@@ -5261,7 +5309,7 @@ $('#chat-scroll')?.addEventListener('touchcancel', () => {
   state.touchScrolling = false;
 }, { passive: true });
 $('#chat-scroll')?.addEventListener('click', event => {
-  if (state.view !== 'chat') return;
+  if (state.view !== 'chat' || window.innerWidth > 760) return;
   if (event.target.closest('button, a, input, textarea, select, label, pre, code, .code-block, .md-table-block, .file-card, .generated-image-card, .error-action-card, summary')) return;
   const sel = window.getSelection?.();
   if (sel && sel.toString().trim().length > 0) return;
@@ -5374,10 +5422,6 @@ document.addEventListener('click', event => {
   document.addEventListener('pointercancel', finishDrag);
 })();
 
-$('#chat-search')?.addEventListener('input', event => {
-  state.chatSearch = event.target.value || '';
-  renderChats();
-});
 $('#file-search')?.addEventListener('input', event => {
   state.fileSearch = event.target.value || '';
   renderFileList();
@@ -5746,7 +5790,7 @@ document.addEventListener('click', async event => {
   if (copyMessage) {
     const message = state.messages.find(m => m.id === copyMessage.dataset.copyMessage);
     if (message) {
-      const content = message.role === 'user' ? String(message.content || '').split(/\n\n\[Attached file:/)[0] : message.content;
+      const content = message.role === 'user' ? getVisibleUserContent(message.content) : message.content;
       await copyToClipboard(content);
       const label = copyMessage.querySelector('span');
       if (label) {
@@ -5831,24 +5875,25 @@ document.addEventListener('click', async event => {
     const msgId = editMsgBtn.dataset.editMessage;
     const msg = state.messages.find(m => m.id === msgId);
     if (!msg) return;
-    const currentText = String(msg.content || '').split(/\n\n\[Attached file:/)[0];
+    const { prompt: currentText, filesSuffix } = splitUserPromptAndFiles(msg.content);
     showModal(
       'Edit message',
       'Update this message and save it.',
       `<div class="edit-msg-box"><textarea id="edit-msg-textarea">${escapeHtml(currentText)}</textarea></div>`,
       'Save changes',
       async close => {
-        const nextText = ($('#edit-msg-textarea')?.value || '').trim();
-        if (!nextText) { toast('Message cannot be empty.', 'error'); return; }
+        const nextPrompt = ($('#edit-msg-textarea')?.value || '').trim();
+        if (!nextPrompt) { toast('Message cannot be empty.', 'error'); return; }
+        const nextFullContent = `${nextPrompt}${filesSuffix}`;
         close();
         if (state.activeConversation?.id) {
           try {
             await api(`/api/conversations/${state.activeConversation.id}/messages/${msgId}`, {
-              method: 'PATCH', body: JSON.stringify({ content: nextText }),
+              method: 'PATCH', body: JSON.stringify({ content: nextFullContent }),
             });
           } catch (err) { toast(err.message, 'error'); return; }
         }
-        msg.content = nextText;
+        msg.content = nextFullContent;
         renderMessages();
         toast('Message updated.');
       }
@@ -5863,7 +5908,7 @@ document.addEventListener('click', async event => {
     const idx = state.messages.findIndex(m => m.id === targetId);
     const prevUser = [...state.messages.slice(0, idx)].reverse().find(m => m.role === 'user');
     if (prevUser) {
-      const prompt = String(prevUser.content || '').split(/\n\n\[Attached file:/)[0].trim();
+      const prompt = getVisibleUserContent(prevUser.content).trim();
       if (prompt) {
         // Keep the old turn intact until the new reply succeeds, then remove the replaced pair.
         await sendMessage(prompt, { skipUserPersistUi: true });
@@ -5900,7 +5945,6 @@ $('#voice-button').addEventListener('click', () => {
   const input = $('#prompt-input');
   const baseText = input.value;
   const separator = baseText && !/\s$/.test(baseText) ? ' ' : '';
-  let finalTranscript = '';
   const sessionId = ++state.voiceSessionId;
 
   const recognition = new Recognition();
@@ -5921,13 +5965,13 @@ $('#voice-button').addEventListener('click', () => {
 
   recognition.onresult = event => {
     if (state.voiceSessionId !== sessionId || state.activeRecognition !== recognition) return;
-    let interim = '';
-    for (let i = event.resultIndex; i < event.results.length; i++) {
-      const piece = event.results[i][0]?.transcript || '';
-      if (event.results[i].isFinal) finalTranscript += piece;
-      else interim += piece;
+    // Rebuild from index 0 so Android Chrome never duplicates repeated final segments.
+    const parts = [];
+    for (let i = 0; i < event.results.length; i++) {
+      const piece = (event.results[i][0]?.transcript || '').trim();
+      if (piece) parts.push(piece);
     }
-    const combined = (finalTranscript + interim).trim();
+    const combined = parts.join(' ').trim();
     if (!combined) return;
     const formatted = !baseText && combined.length > 0
       ? combined.charAt(0).toUpperCase() + combined.slice(1)

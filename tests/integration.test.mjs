@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFile } from 'node:fs/promises';
 import worker from '../worker/index.js';
+import { generatePdfBytes, generateZipBytes, extractZipEntries } from '../worker/file-gen.js';
+import { trimHistoryForBudget } from '../worker/models.js';
 
 class FakeD1 {
   constructor() {
@@ -516,6 +518,43 @@ for (let attempt = 1; attempt <= 10; attempt++) {
 }
 const blocked = await call('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'integration-password' }) });
 assert.equal(blocked.status, 429);
+
+// 5) File generation & context trimming checks
+const pdfBytes = generatePdfBytes({ title: 'Café Report', content: 'Price: €50 · Copyright © 2027' });
+const pdfLatin1 = Array.from(pdfBytes).map(b => String.fromCharCode(b)).join('');
+assert.match(pdfLatin1, /Caf\xe9/, 'PDF must encode Latin-1 accents as single WinAnsi bytes, not UTF-8.');
+const zipBytes = generateZipBytes([{ name: 'a.txt', content: 'hello' }, { name: 'b.txt', content: 'x'.repeat(200) }]);
+const unpackedCap = await extractZipEntries(zipBytes, { maxEntryBytes: 50 });
+assert.equal(unpackedCap.entries.find(e => e.name === 'a.txt')?.content, 'hello');
+assert.equal(unpackedCap.entries.find(e => e.name === 'b.txt')?.skipped, 'too_large');
+const multiFileMsg = `Read these:\n\n===== BEGIN FILE 1/2: a.txt (300 chars, full) =====\n${'a'.repeat(300)}\n===== END FILE 1/2: a.txt =====\n\n===== BEGIN FILE 2/2: b.txt (300 chars, full) =====\n${'b'.repeat(300)}\n===== END FILE 2/2: b.txt =====`;
+const tightTrim = trimHistoryForBudget([{ role: 'user', content: multiFileMsg }], 500, 4);
+assert.equal(tightTrim[0].content.includes('truncated -'), false, 'Trimmed count must never be negative.');
+
+// 6) Streaming file artifact must not duplicate pre-artifact text in delta events.
+const artifactProj = (await (await call('/api/projects', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Artifact test' }) }, cookie)).json()).project;
+const savedGroqKey2 = env.GROQ_API_KEY;
+env.GROQ_API_KEY = 'mock-groq-key';
+globalThis.fetch = async () => new Response(
+  [
+    'data: {"choices":[{"delta":{"content":"Here is your file:\\n\\n"}}]}\n\n',
+    'data: {"choices":[{"delta":{"content":"<<<AITHERIX_FILE name=\\"hello.txt\\">>>\\nhi\\n<<<END_AITHERIX_FILE>>>"}}]}\n\n',
+    'data: [DONE]\n\n',
+  ].join(''),
+  { status: 200, headers: { 'content-type': 'text/event-stream' } }
+);
+const artStream = await call('/api/chat/stream', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json', 'accept': 'text/event-stream' },
+  body: JSON.stringify({ projectId: artifactProj.id, text: 'make hello.txt', provider: 'groq', model: 'openai/gpt-oss-120b', autoFallback: false }),
+}, cookie);
+const artBody = await artStream.text();
+globalThis.fetch = originalFetch;
+env.GROQ_API_KEY = savedGroqKey2;
+const deltaCount = (artBody.match(/"type":"delta"/g) || []).length;
+assert.equal(deltaCount, 1, 'Pre-artifact text must not be emitted twice as duplicate deltas.');
+assert.match(artBody, /"type":"file"/);
+await call(`/api/projects/${artifactProj.id}`, { method: 'DELETE' }, cookie);
 
 DB.sqlite.close();
 console.log('Integration tests passed: projects, chat persistence, memory, text and binary Workers KV uploads, version history, checkpoints, handoff, download and deletion.');

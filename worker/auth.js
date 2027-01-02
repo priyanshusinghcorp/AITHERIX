@@ -688,10 +688,12 @@ export async function handleAuthRoute(request, env, ctx, session) {
     await clearRateLimit(env, resetLimit.keyHash);
 
     const user = await env.DB.prepare('SELECT * FROM users WHERE email = ?').bind(email).first();
-    if (!user) return json({ error: 'Account not found.' }, 404);
+    if (!user || user.status !== 'active') return json({ error: 'Account not found or suspended.' }, 403);
     const passwordHash = await hashPassword(newPassword);
     await env.DB.prepare('UPDATE users SET password_hash = ?, email_verified = 1, updated_at = ? WHERE id = ?')
       .bind(passwordHash, now(), user.id).run();
+    await env.DB.prepare("UPDATE email_tokens SET consumed_at = ? WHERE email = ? AND purpose = 'reset_password' AND consumed_at IS NULL")
+      .bind(Date.now(), email).run();
     // Kill all existing sessions on password reset.
     await revokeAllUserSessions(env, user.id);
     const created = await createSession(env, user, request, 'password_reset');
@@ -791,6 +793,7 @@ export async function handleAuthRoute(request, env, ctx, session) {
         const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
           method: 'POST',
           headers: { 'content-type': 'application/x-www-form-urlencoded' },
+          signal: AbortSignal.timeout(10000),
           body: new URLSearchParams({
             client_id: env.GOOGLE_CLIENT_ID,
             client_secret: env.GOOGLE_CLIENT_SECRET,
@@ -804,6 +807,7 @@ export async function handleAuthRoute(request, env, ctx, session) {
         if (!tokenRes.ok || !tokenData.access_token) return failRedirect('oauth_token_failed');
         const infoRes = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
           headers: { Authorization: `Bearer ${tokenData.access_token}` },
+          signal: AbortSignal.timeout(10000),
         });
         const info = await infoRes.json().catch(() => ({}));
         if (!infoRes.ok || !info.sub || !info.email || !info.email_verified) return failRedirect('oauth_email_unverified');
@@ -818,6 +822,7 @@ export async function handleAuthRoute(request, env, ctx, session) {
         const tokenRes = await fetch('https://github.com/login/oauth/access_token', {
           method: 'POST',
           headers: { accept: 'application/json', 'content-type': 'application/json' },
+          signal: AbortSignal.timeout(10000),
           body: JSON.stringify({
             client_id: env.GITHUB_CLIENT_ID,
             client_secret: env.GITHUB_CLIENT_SECRET,
@@ -833,8 +838,8 @@ export async function handleAuthRoute(request, env, ctx, session) {
           'User-Agent': 'AITHERIX',
         };
         const [userRes, emailsRes] = await Promise.all([
-          fetch('https://api.github.com/user', { headers: ghHeaders }),
-          fetch('https://api.github.com/user/emails', { headers: ghHeaders }),
+          fetch('https://api.github.com/user', { headers: ghHeaders, signal: AbortSignal.timeout(10000) }),
+          fetch('https://api.github.com/user/emails', { headers: ghHeaders, signal: AbortSignal.timeout(10000) }),
         ]);
         const ghUser = await userRes.json().catch(() => ({}));
         const ghEmails = await emailsRes.json().catch(() => []);
@@ -955,6 +960,8 @@ export async function handleAuthRoute(request, env, ctx, session) {
     const newHash = await hashPassword(newPassword);
     await env.DB.prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?')
       .bind(newHash, now(), user.id).run();
+    await env.DB.prepare("UPDATE email_tokens SET consumed_at = ? WHERE email = ? AND purpose = 'reset_password' AND consumed_at IS NULL")
+      .bind(Date.now(), normalizeEmail(user.email)).run();
     // Revoke every other session after a password change.
     await revokeAllUserSessions(env, user.id, session.sessionId);
     return json({ ok: true, hasPassword: true });

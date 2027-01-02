@@ -497,7 +497,7 @@ function detectImageGenerationIntent(text) {
   const raw = String(text || '').trim();
   if (!raw || raw.length > 500) return false;
   const lower = raw.toLowerCase();
-  if (/\b(code|python|javascript|html|css|react|sql|api|script|function|prompt for|how to|how do i|explain|tutorial|guide|uploader|viewer|gallery|button|component|carousel|fix|bug|error|describe|analyze|read|what is in|ocr|transcribe|resize|compress|crop|convert)\b/i.test(lower)) {
+  if (/\b(code|python|javascript|html|css|react|sql|api|script|function|prompt for|how to|how do i|explain|tutorial|guide|uploader|viewer|gallery|button|component|carousel|fix|bug|error|describe|analyze|read|what is in|ocr|transcribe|resize|compress|crop|convert|diagram|flowchart|mermaid|ascii|uml|erd|svg)\b/i.test(lower)) {
     return false;
   }
   return [
@@ -794,6 +794,7 @@ async function generateImageWithProviders(env, prompt, { preferredProvider = '',
         const response = await fetch(endpoint, {
           method: 'POST',
           headers: { 'content-type': 'application/json', 'x-goog-api-key': candidate.key },
+          signal: AbortSignal.timeout(45000),
           body: JSON.stringify({
             contents: [{ role: 'user', parts: [{ text: prompt }] }],
             generationConfig: { responseModalities: ['IMAGE', 'TEXT'] },
@@ -983,22 +984,10 @@ async function resolveAndFormatAttachments(env, user, attachments = []) {
 
     // If the file is already stored in KV and owned by this user, read the full version
     // whenever inline text is missing or shorter than the stored file.
-    if (!text && raw.id && isTextLike(cleanName, contentType)) {
+    if (raw.id && !isZipFile && isTextLike(cleanName, contentType)) {
       try {
         const stored = await getFileForUser(env, raw.id, user);
         if (stored && (!text || stored.size > textEncoder.encode(text).byteLength)) {
-          const kvObj = await getStoredFile(env, stored.r2_key);
-          if (kvObj) {
-            text = await kvObj.text();
-            source = 'kv';
-            fullTextKnown = true;
-          }
-        }
-      } catch { /* keep inline text if KV lookup fails */ }
-    } else if (raw.id && !isZipFile && isTextLike(cleanName, contentType)) {
-      try {
-        const stored = await getFileForUser(env, raw.id, user);
-        if (stored && stored.size > textEncoder.encode(text).byteLength) {
           const kvObj = await getStoredFile(env, stored.r2_key);
           if (kvObj) {
             text = await kvObj.text();
@@ -1203,13 +1192,13 @@ async function handleChatRequest(request, env, ctx, user, { stream = false } = {
     projectId,
     conversationId,
     text: userText,
-    attachments = [],
     provider = 'groq',
     model,
     effort = 'auto',
     autoFallback = true,
     forceImage = false,
   } = body;
+  const attachments = Array.isArray(body.attachments) ? body.attachments.slice(0, 20) : [];
   const byokKeys = normalizeByokKeys(body.byokKeys || readByokFromHeader(request));
   const vaultEntries = await listVaultEntries(env, user.id, { includeDecrypted: true });
   const customEntries = await getCustomModelsForUser(env, user.id);
@@ -1529,18 +1518,42 @@ async function handleChatRequest(request, env, ctx, user, { stream = false } = {
         });
         if (upstreamAbort.signal.aborted) throw new ProviderError('Generation was stopped.', 499, 'cancelled');
         let holdingArtifact = false;
+        let emittedLen = 0;
+        const ARTIFACT_MARKER_RE = /<<<\s*aitherix_file|```aitherix-file/i;
+        const partialMarkerStart = text => {
+          const tail = text.slice(-24);
+          const idx = Math.max(tail.lastIndexOf('<<<'), tail.lastIndexOf('```'));
+          if (idx === -1) return -1;
+          const candidate = tail.slice(idx).toLowerCase();
+          if ('<<<aitherix_file'.startsWith(candidate) || '```aitherix-file'.startsWith(candidate)) {
+            return text.length - tail.length + idx;
+          }
+          return -1;
+        };
         const emitDelta = text => {
-          if (!text) return;
-          if (!holdingArtifact && /<<<\s*aitherix_file|```aitherix-file/i.test(reply)) {
+          if (!text || holdingArtifact) return;
+          const match = ARTIFACT_MARKER_RE.exec(reply);
+          if (match) {
+            // Flush any safe text strictly before the marker, then hold the rest.
+            if (match.index > emittedLen) {
+              send({ type: 'delta', text: reply.slice(emittedLen, match.index) });
+              emittedLen = match.index;
+            }
             holdingArtifact = true;
             return;
           }
-          if (!holdingArtifact) send({ type: 'delta', text });
+          const holdAt = partialMarkerStart(reply);
+          const safeEnd = holdAt !== -1 ? holdAt : reply.length;
+          if (safeEnd > emittedLen) {
+            send({ type: 'delta', text: reply.slice(emittedLen, safeEnd) });
+            emittedLen = safeEnd;
+          }
         };
         if (prepared.kind === 'single') {
           reply = prepared.reply;
-          if (reply && !/<<<\s*aitherix_file|```aitherix-file/i.test(reply)) {
+          if (reply && !ARTIFACT_MARKER_RE.test(reply)) {
             send({ type: 'delta', text: reply });
+            emittedLen = reply.length;
           } else {
             holdingArtifact = true;
           }
@@ -1572,8 +1585,13 @@ async function handleChatRequest(request, env, ctx, user, { stream = false } = {
         }
         if (clientCancelled || upstreamAbort.signal.aborted) throw new ProviderError('Generation was stopped.', 499, 'cancelled');
         if (!reply.trim()) throw new ProviderError(`${providerName} returned an empty response.`, 502, 'empty_response');
+        // Flush any held partial prefix if it turned out not to be an artifact block.
+        if (!holdingArtifact && emittedLen < reply.length) {
+          send({ type: 'delta', text: reply.slice(emittedLen) });
+          emittedLen = reply.length;
+        }
         const processed = await processGeneratedArtifacts(env, projectId, user.id, reply);
-        if (holdingArtifact && processed.cleanedText) {
+        if (holdingArtifact && processed.cleanedText && emittedLen === 0) {
           send({ type: 'delta', text: processed.cleanedText });
         }
         for (const f of processed.generatedFiles) {
@@ -1687,7 +1705,8 @@ async function testProvider(request, env, user) {
   const creds = getCredentialOptions(env, provider, { byokKeys, vaultEntries, vaultKeyId: body.vaultKeyId || null, allowServerKeys: allowServer });
   if (!creds.length) return json({ ok: false, error: `${providerLabelFor(provider, byokKeys, vaultEntries)} has no API key or binding configured.` }, 400);
 
-  const testModel = body.model || creds[0].custom?.model || getDefaultChatModel(provider, byokKeys, customEntries);
+  const vaultMatch = body.vaultKeyId ? vaultEntries.find(v => v.id === body.vaultKeyId) : null;
+  const testModel = body.model || creds[0].custom?.model || vaultMatch?.models?.[0] || getDefaultChatModel(provider, byokKeys, customEntries);
   if (!testModel) return json({ ok: false, error: 'Specify a model ID to test.' }, 400);
 
   const candidate = { provider, model: testModel, key: creds[0].key, source: creds[0].source, custom: creds[0].custom || null };
@@ -1762,7 +1781,7 @@ async function handleGuestChatRequest(request, env, { stream = false } = {}) {
     vaultEntries: [],
     allowServerKeys: env.PUBLIC_SERVER_KEYS !== 'false',
     zeroCostMode: true,
-    requireVision: false,
+    hasImages: false,
   });
 
   if (!candidates.length) {
@@ -2080,13 +2099,20 @@ async function routeApi(request, env, ctx = null) {
       const maxTokens = Math.min(32768, Math.max(256, Number(body.maxTokens || 4096)));
       const isGlobal = Boolean(body.global && isOwnerOrAdmin(user));
       if (!VALID_PROVIDERS.has(provider) || !modelId) return json({ error: 'Provider and model ID are required.' }, 400);
+      let safeVaultKeyId = null;
+      if (body.vaultKeyId) {
+        const ownedKey = await env.DB.prepare('SELECT id FROM api_key_vault WHERE id = ? AND user_id = ?')
+          .bind(String(body.vaultKeyId), user.id).first();
+        if (!ownedKey) return json({ error: 'Referenced API key not found.' }, 404);
+        safeVaultKeyId = ownedKey.id;
+      }
       const entryId = id();
       const timestamp = now();
       await env.DB.prepare(`
         INSERT INTO custom_models (id, user_id, vault_key_id, provider, model_id, display_name, tier, kind, vision, reasoning, code, max_tokens, enabled, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
       `).bind(
-        entryId, isGlobal ? null : user.id, body.vaultKeyId || null, provider, modelId, displayName,
+        entryId, isGlobal ? null : user.id, safeVaultKeyId, provider, modelId, displayName,
         tier, kind, body.vision ? 1 : 0, body.reasoning ? 1 : 0, body.code !== false ? 1 : 0,
         maxTokens, timestamp, timestamp
       ).run();
@@ -2192,9 +2218,12 @@ async function routeApi(request, env, ctx = null) {
         if (!isValidEmail(candidateEmail)) return json({ error: 'Enter a valid email address.' }, 400);
         if (candidateEmail !== normalizeEmail(user.email)) {
           if (user.password_hash) {
+            const pwLimit = await checkRateLimit(env, `email_change:${user.id}:${getClientIp(request)}`, 10, 10 * 60 * 1000);
+            if (pwLimit.blocked) return json({ error: 'Too many attempts. Please wait 10 minutes.' }, 429);
             const currentPassword = String(body.currentPassword || '');
-            if (currentPassword && !(await verifyPassword(currentPassword, user.password_hash))) {
-              return json({ error: 'Current password is incorrect.' }, 401);
+            if (!currentPassword || !(await verifyPassword(currentPassword, user.password_hash))) {
+              await recordRateHit(env, pwLimit.keyHash, 10, 10 * 60 * 1000);
+              return json({ error: 'Enter your current password to change your email address.' }, 401);
             }
           }
           const existing = await env.DB.prepare('SELECT id FROM users WHERE email = ? AND id != ?').bind(candidateEmail, user.id).first();
@@ -2264,12 +2293,24 @@ async function routeApi(request, env, ctx = null) {
 
     if (path === '/api/user/export' && method === 'GET') {
       requireDb(env);
-      const [projects, conversations, prompts] = await Promise.all([
+      const [projects, memoryRows, conversations, messages, files, prompts] = await Promise.all([
         env.DB.prepare('SELECT * FROM projects WHERE user_id = ?').bind(user.id).all(),
+        env.DB.prepare('SELECT m.* FROM project_memory m JOIN projects p ON p.id = m.project_id WHERE p.user_id = ?').bind(user.id).all(),
         env.DB.prepare('SELECT * FROM conversations WHERE user_id = ?').bind(user.id).all(),
+        env.DB.prepare('SELECT m.* FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.user_id = ? ORDER BY m.created_at ASC').bind(user.id).all(),
+        env.DB.prepare('SELECT id, project_id, name, content_type, size, created_at, updated_at FROM files WHERE user_id = ?').bind(user.id).all(),
         env.DB.prepare('SELECT * FROM prompts WHERE user_id = ?').bind(user.id).all(),
       ]);
-      const data = { exportedAt: now(), user: sanitizeUser(user), projects: projects.results || [], conversations: conversations.results || [], prompts: prompts.results || [] };
+      const data = {
+        exportedAt: now(),
+        user: sanitizeUser(user),
+        projects: projects.results || [],
+        projectMemory: memoryRows.results || [],
+        conversations: conversations.results || [],
+        messages: messages.results || [],
+        files: files.results || [],
+        prompts: prompts.results || [],
+      };
       return new Response(JSON.stringify(data, null, 2), {
         status: 200,
         headers: {
@@ -2560,6 +2601,7 @@ async function routeApi(request, env, ctx = null) {
       const body = await readJson(request);
       const content = String(body.content || '').trim();
       if (!content) return json({ error: 'Message content cannot be empty.' }, 400);
+      if (content.length > MAX_ATTACHED_FILE_CHARS + 20000) return json({ error: 'Message content is too long.' }, 413);
       await env.DB.prepare('UPDATE messages SET content = ? WHERE id = ? AND conversation_id = ?').bind(content, match[2], match[1]).run();
       return json({ ok: true });
     }
@@ -2714,7 +2756,7 @@ async function routeApi(request, env, ctx = null) {
       return new Response(bytes, {
         headers: {
           'content-type': file.content_type || 'application/octet-stream',
-          'content-length': String(file.size),
+          'content-length': String(bytes.byteLength),
           'content-disposition': inline ? `inline; filename="${safeName(file.name)}"` : contentDisposition(file.name),
           'cache-control': 'private, max-age=3600',
           ...SECURITY_HEADERS,
