@@ -155,7 +155,9 @@ const state = {
   view: 'chat', files: [], activeFile: null, fileContent: '', fileDirty: false,
   fileSearch: '', memory: { summary: '', currentTask: '', completed: [], decisions: [], nextSteps: [] },
   memoryDirty: false, attached: [], checkpoints: [], sending: false, abortController: null,
-  chatSearch: '', codeBlocks: new Map(), tableData: new Map(), autoScroll: true, speakingMessageId: null,
+  chatSearch: '', chatSort: localStorage.getItem('maw-chat-sort') || 'updated',
+  chatManualOrder: (() => { try { return JSON.parse(localStorage.getItem('maw-chat-manual-order') || '[]'); } catch { return []; } })(),
+  codeBlocks: new Map(), tableData: new Map(), autoScroll: true, speakingMessageId: null,
   ttsRunId: 0, ttsPrefs: loadTtsPrefs(), ttsKeepAliveTimer: null,
   ttsPaused: false, ttsChunkIndex: 0, ttsChunkTotal: 0, ttsCurrentSnippet: '', ttsSearchCursor: 0,
   ttsWordTimer: null, ttsWordFallbackUsed: false, ttsBoundarySeen: false, ttsLastScrollAt: 0,
@@ -1322,17 +1324,61 @@ function renderProjects() {
   }
 }
 
+function getSortedConversations(list) {
+  const arr = [...list];
+  if (state.chatSort === 'created') {
+    return arr.sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime());
+  }
+  if (state.chatSort === 'manual') {
+    const orderMap = new Map(state.chatManualOrder.map((id, i) => [id, i]));
+    return arr.sort((a, b) => {
+      const ia = orderMap.has(a.id) ? orderMap.get(a.id) : Number.MAX_SAFE_INTEGER;
+      const ib = orderMap.has(b.id) ? orderMap.get(b.id) : Number.MAX_SAFE_INTEGER;
+      if (ia !== ib) return ia - ib;
+      return new Date(b.updated_at || b.created_at || 0).getTime() - new Date(a.updated_at || a.created_at || 0).getTime();
+    });
+  }
+  return arr.sort((a, b) => new Date(b.updated_at || b.created_at || 0).getTime() - new Date(a.updated_at || a.created_at || 0).getTime());
+}
+
+function moveManualChat(chatId, delta) {
+  const ordered = getSortedConversations(state.conversations).map(c => c.id);
+  const idx = ordered.indexOf(chatId);
+  const next = idx + delta;
+  if (idx === -1 || next < 0 || next >= ordered.length) return;
+  [ordered[idx], ordered[next]] = [ordered[next], ordered[idx]];
+  state.chatManualOrder = ordered;
+  localStorage.setItem('maw-chat-manual-order', JSON.stringify(ordered));
+  renderChats();
+}
+
+function syncSortMenuUi() {
+  $$('#chat-sort-menu [data-chat-sort]').forEach(btn => {
+    const active = btn.dataset.chatSort === state.chatSort;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-checked', String(active));
+  });
+}
+
 function renderChats() {
+  syncSortMenuUi();
   const q = state.chatSearch.trim().toLowerCase();
-  const list = q ? state.conversations.filter(c => (c.title || '').toLowerCase().includes(q)) : state.conversations;
-  $('#chat-list').innerHTML = list.map(chat => {
+  const filtered = q ? state.conversations.filter(c => (c.title || '').toLowerCase().includes(q)) : state.conversations;
+  const list = getSortedConversations(filtered);
+  const isManual = state.chatSort === 'manual' && !q;
+  $('#chat-list').innerHTML = list.map((chat, idx) => {
     const isActive = chat.id === state.activeConversation?.id;
+    const moveBtns = isManual
+      ? `<button type="button" class="mini-icon-button" data-move-chat-up="${escapeHtml(chat.id)}" title="Move up" aria-label="Move up" ${idx === 0 ? 'disabled' : ''}>↑</button>
+         <button type="button" class="mini-icon-button" data-move-chat-down="${escapeHtml(chat.id)}" title="Move down" aria-label="Move down" ${idx === list.length - 1 ? 'disabled' : ''}>↓</button>`
+      : '';
     return `<div class="chat-row-wrap ${isActive ? 'active' : ''}">
       <button type="button" class="chat-row ${isActive ? 'active' : ''}" data-chat="${escapeHtml(chat.id)}">
         <span class="row-icon" aria-hidden="true">${ICONS.chat}</span>
         <span class="row-name">${escapeHtml(chat.title || 'New chat')}</span>
       </button>
       <div class="chat-row-actions">
+        ${moveBtns}
         <button type="button" class="mini-icon-button" data-rename-chat="${escapeHtml(chat.id)}" title="Rename chat" aria-label="Rename conversation">${ICONS.edit}</button>
         <button type="button" class="mini-icon-button danger" data-delete-chat="${escapeHtml(chat.id)}" title="Delete chat" aria-label="Delete conversation">${ICONS.trash}</button>
       </div>
@@ -4663,6 +4709,14 @@ async function showPromptsModal() {
   await render();
 }
 
+function highlightQueryText(text, query) {
+  const safe = escapeHtml(text || '');
+  const q = String(query || '').trim();
+  if (q.length < 2) return safe;
+  const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return safe.replace(new RegExp(`(${escaped})`, 'gi'), '<mark class="gs-hl">$1</mark>');
+}
+
 async function showGlobalSearchModal() {
   if (isGuestMode()) {
     closeMobileSidebar();
@@ -4673,8 +4727,14 @@ async function showGlobalSearchModal() {
     'Search workspace',
     'Search across chat titles, message contents, and project files.',
     `<div>
-      <input id="gs-input" class="modal-input" type="search" placeholder="Type at least 2 characters…" style="width:100%" />
-      <div id="gs-results" style="margin-top:12px"><p class="tiny muted">Start typing to search.</p></div>
+      <input id="gs-input" class="modal-input" type="search" placeholder="Search chats, messages, or files…" style="width:100%" autocomplete="off" />
+      <div class="gs-filter-tabs" role="tablist" aria-label="Filter search results">
+        <button type="button" class="gs-filter-tab active" data-gs-filter="all">All</button>
+        <button type="button" class="gs-filter-tab" data-gs-filter="chats">Chats</button>
+        <button type="button" class="gs-filter-tab" data-gs-filter="messages">Messages</button>
+        <button type="button" class="gs-filter-tab" data-gs-filter="files">Files</button>
+      </div>
+      <div id="gs-results" class="gs-results-scroll"><p class="tiny muted">Start typing to search your workspace.</p></div>
     </div>`,
     'Close',
     async close => close(),
@@ -4683,42 +4743,87 @@ async function showGlobalSearchModal() {
   const inp = $('#gs-input');
   const resEl = $('#gs-results');
   let timer = null;
+  let activeFilter = 'all';
+  let lastData = null;
+  let lastQuery = '';
+  const projName = id => state.projects.find(p => p.id === id)?.name || '';
+
+  const renderResults = () => {
+    if (!lastData) return;
+    const convs = (activeFilter === 'all' || activeFilter === 'chats') ? (lastData.conversations || []) : [];
+    const msgs = (activeFilter === 'all' || activeFilter === 'messages') ? (lastData.messages || []) : [];
+    const files = (activeFilter === 'all' || activeFilter === 'files') ? (lastData.files || []) : [];
+    let html = '';
+
+    if (convs.length) {
+      html += `<div class="search-result-group"><h4><span>Chats</span><span>${convs.length}</span></h4>${convs.map(c => {
+        const p = projName(c.project_id);
+        return `<button type="button" class="search-result-row" data-gs-chat="${escapeHtml(c.id)}" data-gs-proj="${escapeHtml(c.project_id)}">
+          <div class="search-result-top"><strong>${highlightQueryText(c.title || 'Untitled chat', lastQuery)}</strong>${p ? `<span class="search-result-badge">${escapeHtml(p)}</span>` : ''}</div>
+        </button>`;
+      }).join('')}</div>`;
+    }
+    if (msgs.length) {
+      html += `<div class="search-result-group"><h4><span>Messages</span><span>${msgs.length}</span></h4>${msgs.map(m => {
+        const roleLabel = m.role === 'user' ? 'You' : 'AI';
+        return `<button type="button" class="search-result-row" data-gs-chat="${escapeHtml(m.conversation_id)}" data-gs-proj="${escapeHtml(m.project_id)}">
+          <div class="search-result-top"><strong>${highlightQueryText(m.conversation_title || 'Chat', lastQuery)}</strong><span class="search-result-badge">${roleLabel}</span></div>
+          <small>${highlightQueryText(m.snippet || '', lastQuery)}</small>
+        </button>`;
+      }).join('')}</div>`;
+    }
+    if (files.length) {
+      html += `<div class="search-result-group"><h4><span>Files</span><span>${files.length}</span></h4>${files.map(f => {
+        const p = projName(f.project_id);
+        return `<button type="button" class="search-result-row" data-gs-file="${escapeHtml(f.id)}" data-gs-proj="${escapeHtml(f.project_id)}">
+          <div class="search-result-top"><strong>${highlightQueryText(f.name, lastQuery)}</strong><span class="search-result-badge">${escapeHtml(formatSize(f.size))}</span></div>
+          ${p ? `<small>${escapeHtml(p)}</small>` : ''}
+        </button>`;
+      }).join('')}</div>`;
+    }
+
+    resEl.innerHTML = html || `<p class="tiny muted">No matches for “${escapeHtml(lastQuery)}”.</p>`;
+    resEl.querySelectorAll('[data-gs-chat]').forEach(btn => btn.addEventListener('click', async () => {
+      const proj = state.projects.find(p => p.id === btn.dataset.gsProj);
+      if (proj && proj.id !== state.activeProject?.id) { state.activeProject = proj; await loadProjectData(); }
+      state.activeConversation = state.conversations.find(c => c.id === btn.dataset.gsChat) || { id: btn.dataset.gsChat };
+      await loadConversationMessages();
+      renderChats();
+      setView('chat');
+      closeModal();
+    }));
+    resEl.querySelectorAll('[data-gs-file]').forEach(btn => btn.addEventListener('click', async () => {
+      const proj = state.projects.find(p => p.id === btn.dataset.gsProj);
+      if (proj && proj.id !== state.activeProject?.id) { state.activeProject = proj; await loadProjectData(); }
+      setView('files');
+      await openFile(btn.dataset.gsFile);
+      closeModal();
+    }));
+  };
+
+  $$('.gs-filter-tab').forEach(tab => tab.addEventListener('click', () => {
+    activeFilter = tab.dataset.gsFilter || 'all';
+    $$('.gs-filter-tab').forEach(t => t.classList.toggle('active', t === tab));
+    renderResults();
+  }));
+
+  setTimeout(() => inp?.focus(), 40);
   inp?.addEventListener('input', () => {
     clearTimeout(timer);
     const q = inp.value.trim();
-    if (q.length < 2) { resEl.innerHTML = '<p class="tiny muted">Type at least 2 characters.</p>'; return; }
+    lastQuery = q;
+    if (q.length < 2) {
+      lastData = null;
+      resEl.innerHTML = '<p class="tiny muted">Type at least 2 characters.</p>';
+      return;
+    }
+    resEl.innerHTML = '<p class="tiny muted">Searching…</p>';
     timer = setTimeout(async () => {
       try {
-        const data = await api(`/api/search?q=${encodeURIComponent(q)}`);
-        let html = '';
-        if (data.conversations?.length) {
-          html += `<div class="search-result-group"><h4>Chats</h4>${data.conversations.map(c => `<button type="button" class="search-result-row" data-gs-chat="${escapeHtml(c.id)}" data-gs-proj="${escapeHtml(c.project_id)}"><strong>${escapeHtml(c.title)}</strong></button>`).join('')}</div>`;
-        }
-        if (data.messages?.length) {
-          html += `<div class="search-result-group"><h4>Messages</h4>${data.messages.map(m => `<button type="button" class="search-result-row" data-gs-chat="${escapeHtml(m.conversation_id)}" data-gs-proj="${escapeHtml(m.project_id)}"><strong>${escapeHtml(m.conversation_title || 'Chat')}</strong><small>${escapeHtml(m.snippet)}</small></button>`).join('')}</div>`;
-        }
-        if (data.files?.length) {
-          html += `<div class="search-result-group"><h4>Files</h4>${data.files.map(f => `<button type="button" class="search-result-row" data-gs-file="${escapeHtml(f.id)}" data-gs-proj="${escapeHtml(f.project_id)}"><strong>${escapeHtml(f.name)}</strong><small>${formatSize(f.size)}</small></button>`).join('')}</div>`;
-        }
-        resEl.innerHTML = html || '<p class="tiny muted">No matches found.</p>';
-        resEl.querySelectorAll('[data-gs-chat]').forEach(btn => btn.addEventListener('click', async () => {
-          const proj = state.projects.find(p => p.id === btn.dataset.gsProj);
-          if (proj && proj.id !== state.activeProject?.id) { state.activeProject = proj; await loadProjectData(); }
-          state.activeConversation = state.conversations.find(c => c.id === btn.dataset.gsChat) || { id: btn.dataset.gsChat };
-          await loadConversationMessages();
-          renderChats();
-          setView('chat');
-          closeModal();
-        }));
-        resEl.querySelectorAll('[data-gs-file]').forEach(btn => btn.addEventListener('click', async () => {
-          const proj = state.projects.find(p => p.id === btn.dataset.gsProj);
-          if (proj && proj.id !== state.activeProject?.id) { state.activeProject = proj; await loadProjectData(); }
-          setView('files');
-          await openFile(btn.dataset.gsFile);
-          closeModal();
-        }));
+        lastData = await api(`/api/search?q=${encodeURIComponent(q)}`);
+        renderResults();
       } catch (err) { resEl.innerHTML = `<p class="tiny muted">${escapeHtml(err.message)}</p>`; }
-    }, 220);
+    }, 200);
   });
 }
 
@@ -5074,6 +5179,16 @@ $('#chat-scroll')?.addEventListener('scroll', () => {
   const panel = $('#chat-scroll');
   if (!panel) return;
   const curTop = panel.scrollTop;
+  const delta = curTop - state.lastChatScrollTop;
+  const topbar = $('.topbar');
+  if (topbar && state.view === 'chat') {
+    if (curTop <= 24) {
+      topbar.classList.remove('topbar-hidden');
+    } else if (!state.isProgrammaticScroll) {
+      if (delta > 6 && curTop > 72) topbar.classList.add('topbar-hidden');
+      else if (delta < -4) topbar.classList.remove('topbar-hidden');
+    }
+  }
   if (!state.isProgrammaticScroll) {
     if (curTop < state.lastChatScrollTop - 3) {
       state.autoScroll = false;
@@ -5102,6 +5217,41 @@ $('#chat-scroll')?.addEventListener('touchcancel', () => {
 $('#scroll-bottom-btn')?.addEventListener('click', () => {
   state.autoScroll = true;
   scrollToBottom(true);
+});
+
+$('#chat-sort-btn')?.addEventListener('click', event => {
+  event.stopPropagation();
+  const menu = $('#chat-sort-menu');
+  const btn = $('#chat-sort-btn');
+  if (!menu || !btn) return;
+  const willOpen = menu.classList.contains('hidden');
+  menu.classList.toggle('hidden', !willOpen);
+  btn.setAttribute('aria-expanded', String(willOpen));
+  syncSortMenuUi();
+});
+$('#chat-sort-menu')?.addEventListener('click', event => {
+  const item = event.target.closest('[data-chat-sort]');
+  if (!item) return;
+  const mode = item.dataset.chatSort || 'updated';
+  state.chatSort = mode;
+  localStorage.setItem('maw-chat-sort', mode);
+  if (mode === 'manual' && !state.chatManualOrder.length) {
+    state.chatManualOrder = getSortedConversations(state.conversations).map(c => c.id);
+    localStorage.setItem('maw-chat-manual-order', JSON.stringify(state.chatManualOrder));
+  }
+  $('#chat-sort-menu')?.classList.add('hidden');
+  $('#chat-sort-btn')?.setAttribute('aria-expanded', 'false');
+  renderChats();
+});
+document.addEventListener('click', event => {
+  if (!event.target.closest('.chat-sort-wrap')) {
+    $('#chat-sort-menu')?.classList.add('hidden');
+    $('#chat-sort-btn')?.setAttribute('aria-expanded', 'false');
+  }
+  const moveUp = event.target.closest('[data-move-chat-up]');
+  if (moveUp) { event.stopPropagation(); moveManualChat(moveUp.dataset.moveChatUp, -1); return; }
+  const moveDown = event.target.closest('[data-move-chat-down]');
+  if (moveDown) { event.stopPropagation(); moveManualChat(moveDown.dataset.moveChatDown, 1); return; }
 });
 
 $('#chat-search')?.addEventListener('input', event => {
